@@ -1,0 +1,38 @@
+{
+  "tooFar": {
+    "status": 400,
+    "body": {
+      "error_code": 154,
+      "error": "Path distance exceeds the max distance limit: 100000 meters",
+      "status_code": 400,
+      "status": "Bad Request"
+    }
+  },
+  "noPath": {
+    "status": 400,
+    "body": {
+      "error_code": 170,
+      "error": "Locations are in unconnected regions. Go check/edit the map at osm.org",
+      "status_code": 400,
+      "status": "Bad Request"
+    }
+  },
+  "noRoadNearby": {
+    "status": 400,
+    "body": {
+      "error_code": 171,
+      "error": "No suitable edges near location",
+      "status_code": 400,
+      "status": "Bad Request"
+    }
+  },
+  "tooManyStops": {
+    "status": 400,
+    "body": {
+      "error_code": 150,
+      "error": "Exceeded max locations: 10",
+      "status_code": 400,
+      "status": "Bad Request"
+    }
+  }
+}

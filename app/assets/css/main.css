@@ -1,0 +1,174 @@
+@import "tailwindcss";
+@import "@fontsource/archivo-black";
+@import "@fontsource-variable/space-grotesk";
+
+@theme {
+  --color-*: initial;
+  --color-ink: #0a0a0a;
+  --color-white: #ffffff;
+  /* Dasar semua halaman. Tidak seputih kertas, supaya tidak silau dan kolom putih tampak jelas. */
+  --color-paper: #fbf5e6;
+  --color-sun: #ffd84d;
+
+  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Archivo Black", "Arial Black", ui-sans-serif, system-ui, sans-serif;
+
+  --shadow-hard: 4px 4px 0 0 var(--color-ink);
+
+  /* Jarak dari tepi layar, dipakai sama di semua bagian halaman. */
+  --spacing-page: clamp(1.25rem, 4vw, 3.5rem);
+}
+
+@layer base {
+  /* Warna mode yang aktif. Diganti dari app.vue begitu modenya diketahui. */
+  :root {
+    --mode: var(--color-sun);
+  }
+
+  html {
+    color: var(--color-ink);
+    background: var(--color-paper);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    font-weight: 400;
+    text-wrap: balance;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  a {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+
+  /* Di layar sentuh, halaman di belakang modal ikut tergeser jari kalau tidak ditahan. */
+  @media (pointer: coarse) {
+    html:has(dialog[open]) {
+      overflow: hidden;
+    }
+  }
+}
+
+/* Isi halaman yang lebarnya dibatasi di layar besar. */
+@utility wrap {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: var(--spacing-page);
+}
+
+/* Hanya tindakan utama yang punya bayangan. Terangkat saat disentuh mouse, dan masuk saat ditekan. */
+@utility pressable {
+  border: 2px solid var(--color-ink);
+  box-shadow: var(--shadow-hard);
+  transition: translate 0.1s, box-shadow 0.1s, background-color 0.3s;
+
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      translate: -2px -2px;
+      box-shadow: 6px 6px 0 0 var(--color-ink);
+    }
+  }
+
+  &:active:not(:disabled) {
+    translate: 4px 4px;
+    box-shadow: 0 0 0 0 var(--color-ink);
+  }
+}
+
+/* Tindakan utama di tiap layar, memakai warna mode yang sedang aktif. */
+@utility btn-main {
+  @apply pressable;
+
+  display: inline-flex;
+  min-height: 3.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  background: var(--mode);
+  padding: 0.5rem 1.5rem;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1.2;
+}
+
+/* Tampilan tombol utama selama belum bisa ditekan. */
+@utility btn-idle {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+}
+
+@utility btn-side {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 2px solid var(--color-ink);
+  background: var(--color-white);
+  padding: 0.35rem 0.9rem;
+  font-weight: 600;
+
+  @media (hover: hover) {
+    &:hover {
+      background: var(--color-sun);
+    }
+  }
+
+  &:active {
+    background: var(--color-sun);
+  }
+}
+
+/* Patok kilometer: kepala kuning membulat, badan putih. Dipakai untuk jarak, titik di peta, dan logo. */
+@utility patok {
+  display: block;
+  font-family: var(--font-display);
+}
+
+@utility patok-cap {
+  display: block;
+  border: 2px solid var(--color-ink);
+  border-bottom: 0;
+  border-radius: 50% 50% 0 0 / 85% 85% 0 0;
+  background: var(--color-sun);
+}
+
+@utility patok-body {
+  display: block;
+  border: 2px solid var(--color-ink);
+  background: var(--color-white);
+}
+
+/* Halaman lama dan baru sempat bertumpuk saat berganti, jadi cukup sekejap. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.16s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
