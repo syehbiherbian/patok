@@ -54,6 +54,12 @@ test('data terstruktur menyebut nama situs dan harganya', async ({ page, baseURL
   expect(app).toMatchObject({ '@type': 'WebApplication', 'url': `${baseURL}/`, 'inLanguage': 'id', 'offers': { price: 0 } })
 })
 
+test('bukti kepemilikan untuk Google Search Console terpasang', async ({ page }) => {
+  await page.goto('/')
+  // Isinya kodenya saja. Awalan "google-site-verification=" hanya untuk catatan DNS.
+  expect(await meta(page, 'google-site-verification')).toMatch(/^[\w-]{43}$/)
+})
+
 test('robots.txt mengizinkan semua mesin pencari dan menunjuk ke sitemap', async ({ request, baseURL }) => {
   const robots = await request.get('/robots.txt')
   expect(robots.headers()['content-type']).toContain('text/plain')

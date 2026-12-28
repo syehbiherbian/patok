@@ -80,4 +80,4 @@ Di server Valhalla sendiri, batas-batas itu bisa diatur. Di situs ini cukup gant
 1. Isi `NUXT_PUBLIC_SITE_URL` dengan alamat HTTPS-nya, supaya mesin pencari dan aplikasi chat selalu memakai satu alamat yang sama.
 2. Isi `NUXT_PUBLIC_CONTACT_EMAIL`. Server FOSSGIS mewajibkan email pengelola yang mudah ditemukan.
 3. Isi `NUXT_PUBLIC_ROUTING_CLIENT_ID`, dan beri tahu pengelola Valhalla lewat [GitHub Discussions](https://github.com/valhalla/valhalla/discussions). Keduanya mereka minta dari situs yang dipakai umum.
-4. Setelah situsnya bisa dibuka, kirim link-nya ke diri sendiri di WhatsApp untuk melihat tampilannya, lalu daftarkan `sitemap.xml` di [Google Search Console](https://search.google.com/search-console).
+4. Setelah situsnya bisa dibuka, kirim link-nya ke diri sendiri di WhatsApp untuk melihat tampilannya, lalu daftarkan `sitemap.xml` di [Google Search Console](https://search.google.com/search-console). Properti jenis Domain diverifikasi lewat catatan TXT di DNS. Properti jenis URL prefix bisa lewat kode di `app/composables/useSiteMeta.ts`.

@@ -4,6 +4,8 @@ const NAME = 'Patok'
 const TITLE = 'Google Maps ke GPX tanpa berubah jadi rute mobil'
 const DESCRIPTION
   = 'Tempel link rute Google Maps, cek di peta, lalu unduh GPX-nya. Jalan kaki tetap jalan kaki, sepeda tetap sepeda, motor tetap motor. Gratis, tanpa daftar.'
+// Bukti kepemilikan untuk Google Search Console. Dicek berkala, jadi jangan dihapus setelah berhasil.
+const GOOGLE_VERIFICATION = 'tmDWbgaddxcslGfBZzh65drdBUCnwVrmR4_O3v_cAao'
 
 /**
  * Yang dibaca mesin pencari dan aplikasi chat. Alamatnya selalu lengkap dan tanpa parameter, karena
@@ -18,6 +20,7 @@ export function useSiteMeta() {
     title: `${TITLE} | ${NAME}`,
     description: DESCRIPTION,
     robots: 'max-image-preview:large',
+    googleSiteVerification: GOOGLE_VERIFICATION,
     ogType: 'website',
     ogSiteName: NAME,
     ogLocale: 'id_ID',
