@@ -1,8 +1,9 @@
 import type { Spot } from './client'
 import type { Box, Drawing, Move } from './drawing'
+import type { Point } from './plane'
 import type { RoadGraph } from './road-graph'
 import type { Snap } from './snap'
-import { boxOf, centerOf } from './drawing'
+import { boxOf, centerOf, NO_MOVE, transformPoint } from './drawing'
 import { tilesIn } from './tiles'
 
 /** Lebih sempit dari ini, dibanding ukuran gambar, posisinya nyaris sama dengan yang sekarang. */
@@ -32,16 +33,16 @@ const ENOUGH_MS = 6000
  * Mencocokkan posisi-posisi ini dengan jalan satu per satu, lalu mengurutkannya dari yang paling mirip.
  * null kalau dihentikan di tengah jalan.
  */
-export async function fitMoves(moves: Move[], fit: (move: Move) => Snap | null, isStopped: () => boolean, now = () => performance.now()): Promise<Spot[] | null> {
+export async function fitMoves(options: Omit<Spot, 'snap'>[], fit: (option: Omit<Spot, 'snap'>) => Snap | null, isStopped: () => boolean, now = () => performance.now()): Promise<Spot[] | null> {
   const end = now() + ENOUGH_MS
   const spots: Spot[] = []
-  for (const move of moves) {
+  for (const option of options) {
     // Memberi giliran ke pesan yang mungkin baru datang.
     await new Promise(resolve => setTimeout(resolve))
     if (isStopped()) return null
     if (spots.length > 0 && now() > end) break
-    const snap = fit(move)
-    if (snap) spots.push({ move, snap })
+    const snap = fit(option)
+    if (snap) spots.push({ move: option.move, start: option.start, snap })
   }
   return spots.sort((a, b) => b.snap.similarity - a.snap.similarity).slice(0, OFFERS)
 }
@@ -55,6 +56,8 @@ const FAR = 0.09
 const SAMPLES = 130
 const ANGLES = [-15, -10, -5, 0, 5, 10, 15].map(degrees => degrees * Math.PI / 180)
 const SCALES = [0.85, 1, 1.18]
+const FINE_ANGLES = Array.from({ length: 13 }, (_, i) => (i - 6) * 2.5 * Math.PI / 180)
+const FINE_SCALES = Array.from({ length: 11 }, (_, i) => 0.8 * 1.05 ** i)
 
 /**
  * Peta jarak ke jalan terdekat yang searah, untuk menilai ribuan posisi gambar dengan cepat. Nilainya
@@ -140,46 +143,91 @@ export class RoadField {
   }
 
   /** Posisi-posisi yang paling menjanjikan, dari yang terbaik. Yang terlalu berdekatan hanya diambil satu. */
-  best({ strokes }: Pick<Drawing, 'strokes'>, reach: number, count: number): { move: Move, gap: number }[] {
-    const { cell, left, top, width, height, far, fields } = this
-    const box = boxOf(strokes)
-    const pivot = centerOf(box)
-    const size = Math.max(box.right - box.left, box.bottom - box.top)
-    const samples = sample(strokes)
+  best({ strokes }: Pick<Drawing, 'strokes'>, reach: number, count: number): Option[] {
+    const { cell } = this
+    const { pivot, size } = measure(strokes)
     const step = Math.max(1, Math.round(size / 45 / cell))
     const steps = Math.floor(reach / cell / step)
-    const found: { move: Move, gap: number }[] = []
-    for (const angle of ANGLES) {
-      for (const scale of SCALES) {
-        const cos = Math.cos(angle)
-        const sin = Math.sin(angle)
-        const points = samples.map(({ x, y, dx, dy }) => ({
-          column: (pivot.x + ((x - pivot.x) * cos - (y - pivot.y) * sin) * scale - left) / cell,
-          row: (pivot.y + ((x - pivot.x) * sin + (y - pivot.y) * cos) * scale - top) / cell,
-          field: fields[directionOf(dx * cos - dy * sin, dx * sin + dy * cos)]!,
-        }))
-        for (let down = -steps; down <= steps; down++) {
-          for (let across = -steps; across <= steps; across++) {
-            let sum = 0
-            for (const { column, row, field } of points) {
-              const x = Math.round(column + across * step)
-              const y = Math.round(row + down * step)
-              sum += x < 0 || y < 0 || x >= width || y >= height ? far : field[y * width + x]!
-            }
-            // Dibanding ukurannya sendiri, supaya gambar kecil tidak selalu menang.
-            found.push({ move: { pivot, dx: across * step * cell, dy: down * step * cell, angle, scale }, gap: sum / points.length / scale })
-          }
+    const found: Option[] = []
+    for (const { angle, scale, points } of this.turned(strokes, pivot, ANGLES, SCALES)) {
+      for (let down = -steps; down <= steps; down++) {
+        for (let across = -steps; across <= steps; across++) {
+          const [dx, dy] = [across * step * cell, down * step * cell]
+          found.push({ move: { pivot, dx, dy, angle, scale }, gap: this.gapOf(points, dx, dy) / scale })
         }
       }
     }
-    found.sort((a, b) => a.gap - b.gap)
-    const picked: typeof found = []
-    for (const option of found) {
-      if (picked.length === count) break
-      if (picked.every(({ move }) => Math.hypot(move.dx - option.move.dx, move.dy - option.move.dy) > size * 0.1)) picked.push(option)
-    }
-    return picked
+    return pickApart(found, size, count)
   }
+
+  /**
+   * Seperti `best`, tapi hanya posisi yang berangkat dari salah satu titik ini. Garis tertutup bisa
+   * berangkat dari bagian mana pun. Garis terbuka selalu dari titik pertamanya, jadi arah dan ukurannya
+   * dicoba lebih teliti.
+   */
+  through({ strokes, isLoop }: Pick<Drawing, 'strokes' | 'isLoop'>, starts: Point[], reach: number, count: number): Option[] {
+    const { pivot, size } = measure(strokes)
+    const found: Option[] = []
+    for (const { angle, scale, points } of this.turned(strokes, pivot, FINE_ANGLES, isLoop ? SCALES : FINE_SCALES)) {
+      const first = transformPoint(strokes[0]![0]!, { ...NO_MOVE, pivot, angle, scale })
+      for (const from of isLoop ? points : [first]) {
+        for (const start of starts) {
+          const [dx, dy] = [start.x - from.x, start.y - from.y]
+          if (Math.hypot(dx, dy) <= reach) found.push({ move: { pivot, dx, dy, angle, scale }, gap: this.gapOf(points, dx, dy) / scale, start })
+        }
+      }
+    }
+    return pickApart(found, size, count)
+  }
+
+  /** Titik-titik di sepanjang gambarnya untuk tiap arah dan ukuran, beserta peta jarak yang searah. */
+  private* turned(strokes: Point[][], pivot: Point, angles: number[], scales: number[]) {
+    const samples = sample(strokes)
+    for (const angle of angles) {
+      for (const scale of scales) {
+        const move = { ...NO_MOVE, pivot, angle, scale }
+        const points = samples.map(({ x, y, dx, dy }) => ({
+          ...transformPoint({ x, y }, move),
+          field: this.fields[directionOf(dx * Math.cos(angle) - dy * Math.sin(angle), dx * Math.sin(angle) + dy * Math.cos(angle))]!,
+        }))
+        yield { angle, scale, points }
+      }
+    }
+  }
+
+  /** Jarak rata-rata dari gambar yang digeser sejauh ini ke jalan. */
+  private gapOf(points: { x: number, y: number, field: Float32Array }[], dx: number, dy: number) {
+    const { cell, left, top, width, height, far } = this
+    let sum = 0
+    for (const point of points) {
+      const x = Math.round((point.x + dx - left) / cell)
+      const y = Math.round((point.y + dy - top) / cell)
+      sum += x < 0 || y < 0 || x >= width || y >= height ? far : point.field[y * width + x]!
+    }
+    return sum / points.length
+  }
+}
+
+/** Satu posisi, beserta jaraknya ke jalan dibanding ukurannya sendiri supaya gambar kecil tidak selalu menang. */
+interface Option {
+  move: Move
+  gap: number
+  /** Titik di jalan yang jadi tempat berangkatnya di posisi ini, kalau memang ditentukan. */
+  start?: Point
+}
+
+function measure(strokes: Point[][]) {
+  const box = boxOf(strokes)
+  return { pivot: centerOf(box), size: Math.max(box.right - box.left, box.bottom - box.top) }
+}
+
+function pickApart(found: Option[], size: number, count: number) {
+  const picked: Option[] = []
+  for (const option of found.sort((a, b) => a.gap - b.gap)) {
+    if (picked.length === count) break
+    if (picked.every(({ move }) => Math.hypot(move.dx - option.move.dx, move.dy - option.move.dy) > size * 0.1)) picked.push(option)
+  }
+  return picked
 }
 
 /** Arah garis tanpa membedakan maju dan mundur. */

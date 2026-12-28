@@ -1,4 +1,5 @@
 import type { Guide } from './guide'
+import type { Point } from './plane'
 import type { RoadGraph } from './road-graph'
 
 /** Semua dalam satuan bidang peta. */
@@ -24,6 +25,19 @@ const MIN_REACH = 2500
 const FAR = 9
 const BUCKETS = 512
 const TURN_STEPS = 64
+/** Rutenya boleh mulai atau berakhir di mana saja. */
+const ANY = -1
+
+// Memilih tempat berangkat. Jaraknya dalam satuan bidang, sekitar 0,6 meter.
+const STARTS = 3
+/** Pilihan berikutnya paling jauh sekian lebih jauh dari yang terdekat. */
+const FARTHER = 250
+/** Jalan yang berlawanan arah dengan gambarnya dianggap sejauh ini lebih jauh. */
+const WRONG_WAY = 70
+/** Jalan tol hanya dipakai kalau tidak ada jalan lain, karena tidak ada tempat yang pintunya di sana. */
+const MOTORWAY = 3000
+/** Dua potongan sejajar yang garisnya lebih rapat dari ini ada di jalan yang sama. */
+const STREET_WIDTH = 8
 
 /** Biaya belokan menurut kosinus sudutnya: gratis sampai 35 derajat, lalu naik sampai 135 derajat. */
 const TURN_SHARE = Float64Array.from({ length: TURN_STEPS + 1 }, (_, i) => {
@@ -63,16 +77,53 @@ export class Matcher {
   }
 
   /**
-   * Jalur termurah dari awal sampai akhir gambar. Kalau `limits` diisi, jalur yang di sebuah titik
-   * sudah lebih mahal dari batas itu tidak diteruskan.
+   * Jalur termurah dari awal sampai akhir gambar, dari potongan jalan `start` kalau disebutkan. Kalau
+   * `limits` diisi, jalur yang di sebuah titik sudah lebih mahal dari batas itu tidak diteruskan.
    */
-  open(guide: Guide, tuning: Tuning, limits: Float64Array | null = null): Step[] | null {
-    return this.run(guide, tuning, -1, limits)
+  open(guide: Guide, tuning: Tuning, limits: Float64Array | null = null, start = ANY): Step[] | null {
+    return this.run(guide, tuning, start, ANY, limits)
   }
 
   /** Jalur yang berangkat dan pulang di potongan jalan yang sama. null kalau tidak bisa kembali. */
   loop(guide: Guide, tuning: Tuning, anchor: number, limits: Float64Array | null = null): Step[] | null {
-    return this.run(guide, tuning, anchor, limits)
+    return this.run(guide, tuning, anchor, anchor, limits)
+  }
+
+  /**
+   * Potongan jalan tempat rutenya bisa berangkat dari titik ini, dari yang paling dekat. Yang searah
+   * dengan `ahead` didahulukan. Pilihan berikutnya selalu di jalan lain.
+   */
+  startsNear({ x, y }: Point, ahead: Point = { x, y }): number[] {
+    this.prepare()
+    const { graph } = this
+    const { headX, headY, outX, outY, arcCount } = graph
+    const [aheadX, aheadY] = [ahead.x - x, ahead.y - y]
+    const length = Math.hypot(aheadX, aheadY) || 1
+    const scores = new Float64Array(arcCount)
+    for (let arc = 0; arc < arcCount; arc++) {
+      const facing = (outX[arc]! * aheadX + outY[arc]! * aheadY) / length
+      scores[arc] = this.isUsable[arc]
+        ? Math.hypot(headX[arc]! - x, headY[arc]! - y) + (1 - facing) / 2 * WRONG_WAY + (graph.isMotorway(arc) ? MOTORWAY : 0)
+        : Infinity
+    }
+    const isSameStreet = (arc: number, other: number) =>
+      Math.abs(outX[arc]! * outX[other]! + outY[arc]! * outY[other]!) > 0.9
+      && Math.abs((headX[arc]! - headX[other]!) * outY[other]! - (headY[arc]! - headY[other]!) * outX[other]!) < STREET_WIDTH
+    const starts: number[] = []
+    let limit = Infinity
+    while (starts.length < STARTS) {
+      let best = -1
+      let low = limit
+      for (let arc = 0; arc < arcCount; arc++) {
+        if (scores[arc]! >= low || starts.some(other => isSameStreet(arc, other))) continue
+        best = arc
+        low = scores[arc]!
+      }
+      if (best < 0) break
+      if (starts.length === 0) limit = low + FARTHER
+      starts.push(best)
+    }
+    return starts
   }
 
   private prepare() {
@@ -95,7 +146,7 @@ export class Matcher {
     }
   }
 
-  private run({ points, weights }: Guide, { tolerance, slack, turn, uTurn }: Tuning, anchor: number, limits: Float64Array | null): Step[] | null {
+  private run({ points, weights }: Guide, { tolerance, slack, turn, uTurn }: Tuning, start: number, end: number, limits: Float64Array | null): Step[] | null {
     this.prepare()
     const { head, firstOut, nextOut, twin, length, cost, headX, headY, inX, inY, outX, outY, arcCount } = this.graph
     const { total, trail, seen, isUsable, bucketFirst, bucketNext, bucketPrevious, bucketOf } = this
@@ -126,10 +177,10 @@ export class Matcher {
       return squared <= FAR ? squared : 6 * Math.sqrt(squared) - FAR
     }
 
-    if (anchor >= 0) {
-      total[anchor] = 0
-      trail[anchor] = addStep(anchor, -1, 0)
-      active[activeCount++] = anchor
+    if (start !== ANY) {
+      total[start] = 0
+      trail[start] = addStep(start, -1, 0)
+      active[activeCount++] = start
     }
     else {
       let low = Infinity
@@ -229,8 +280,8 @@ export class Matcher {
     }
 
     let best = -1
-    if (anchor >= 0) {
-      if (seen[anchor] === count - 1) best = anchor
+    if (end !== ANY) {
+      if (seen[end] === count - 1) best = end
     }
     else {
       let low = Infinity

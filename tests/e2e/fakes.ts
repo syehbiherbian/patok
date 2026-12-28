@@ -88,10 +88,13 @@ const SOME_ROADS = {
   ],
 }
 
+export const ALUN_ALUN = { lat: -6.9218, lon: 107.6098 }
+
 const SOME_PLACES = [
   { geometry: { coordinates: [107.64, -6.89] }, properties: { name: 'Jawa Barat', country: 'Indonesia', extent: [106.37, -5.92, 108.85, -7.82] } },
   { geometry: { coordinates: [107.609, -6.915] }, properties: { name: 'Bandung', state: 'Jawa Barat', country: 'Indonesia', extent: [107.55, -6.86, 107.67, -6.97] } },
-  { geometry: { coordinates: [107.6098, -6.9218] }, properties: { name: 'Alun-Alun Bandung', city: 'Bandung', state: 'Jawa Barat', country: 'Indonesia' } },
+  { geometry: { coordinates: [ALUN_ALUN.lon, ALUN_ALUN.lat] }, properties: { name: 'Alun-Alun Bandung', city: 'Bandung', state: 'Jawa Barat', country: 'Indonesia' } },
+  { geometry: { coordinates: [107.6095, -6.9212] }, properties: { name: 'Museum Konferensi Asia Afrika', city: 'Bandung', state: 'Jawa Barat', country: 'Indonesia' } },
 ]
 
 /** Server menerima garis dari gambar apa adanya, tanpa terputus. */

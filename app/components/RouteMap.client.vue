@@ -10,7 +10,7 @@ import { nearestOnRoute } from '~/lib/geo'
 import { INK, mapStyle } from '~/lib/map-style'
 import { MODE_COLOR } from '~/lib/modes'
 import { boxOf } from '~/lib/sketch/drawing'
-import { toLatLon as fromPlane, toPlane } from '~/lib/sketch/plane'
+import { toLatLon as fromPlane, pixelsPerUnit, toPlane } from '~/lib/sketch/plane'
 import { INDONESIA, labelStops, stopLetters } from '~/lib/stops'
 import { StopPost } from '#components'
 import { h, render } from 'vue'
@@ -21,6 +21,8 @@ const PADDING = { top: 60, right: 48, bottom: 40, left: 48 }
 const BOARD_PADDING = { top: 26, right: 72, bottom: 72, left: 72 }
 /** Rute dari gambar yang sudah jadi, dengan satu penanda di tempat mulainya. */
 const DRAWN_PADDING = { top: 52, right: 40, bottom: 34, left: 28 }
+/** Tinggi satu patok di layar, dan setengah lebarnya. */
+const POST_PX = { height: 50, side: 18 }
 const REVEAL_MS = 1100
 
 const props = defineProps<{
@@ -66,6 +68,7 @@ defineExpose({
   /** Bagian peta yang tidak tertutup apa pun, di bidang gambar. */
   view: clearView,
   center: () => toLatLon(map!.getCenter()),
+  isVisible: (pos: LatLon) => map!.getBounds().contains(toLngLat(pos)),
   goTo: (pos: LatLon, zoom = 16) => map?.flyTo({ center: toLngLat(pos), zoom, duration: 1400 }),
   goToArea: ([west, north, east, south]: [number, number, number, number]) =>
     map?.fitBounds([west, south, east, north], { padding: PADDING, duration: 1400 }),
@@ -125,7 +128,7 @@ const line = computed((): LatLon[] => {
 watch(() => props.route, (route, previous) => {
   // Setelah itu kameranya dibiarkan, karena user mungkin sedang mengedit dari dekat.
   if (!route || previous) return
-  fit(route.line)
+  fit(props.board ? [...route.line, ...positions()] : route.line)
   if (props.board) reveal(MODE_COLOR[route.mode])
 })
 watch([line, () => props.isRouting, () => props.mode], drawRoute)
@@ -136,7 +139,7 @@ watch(() => props.tool, async (tool, previous) => {
   await nextTick()
   map?.resize()
   if (previous) showSketch()
-  else fit(cornersOf(props.board))
+  else fit(corners())
 })
 
 function clearView(): Box {
@@ -150,8 +153,19 @@ function clearView(): Box {
 function showSketch() {
   if (!map || !props.board || props.board.isEmpty.value) return
   const view = clearView()
-  const { left, top, right, bottom } = boxOf(props.board.drawing.value.strokes)
-  if (left < view.left || top < view.top || right > view.right || bottom > view.bottom) fit(cornersOf(props.board))
+  const { left, top, right, bottom } = sketchBox(props.board, pixelsPerUnit(map.getZoom()))
+  if (left < view.left || top < view.top || right > view.right || bottom > view.bottom) {
+    fit([fromPlane({ x: left, y: top }), fromPlane({ x: right, y: bottom })])
+  }
+}
+
+/** Kotak yang memuat gambarnya, beserta patok A kalau gambarnya berangkat dari sana. */
+function sketchBox({ drawing }: Board, scale = Infinity): Box {
+  const { strokes, start } = drawing.value
+  if (!start) return boxOf(strokes)
+  const { x, y } = toPlane(start.pos)
+  const side = POST_PX.side / scale
+  return boxOf([...strokes, [{ x: x - side, y: y - POST_PX.height / scale }, { x: x + side, y }]])
 }
 watch(() => props.position, (position) => {
   if (position) positionMarker?.setLngLat(toLngLat(position))
@@ -164,14 +178,17 @@ watch(() => props.placing, (placing) => {
 
 function startingCamera() {
   if (props.placing) return { center: toLngLat(props.placing.center), zoom: props.placing.zoom }
-  const known = props.route?.line ?? (props.board ? cornersOf(props.board) : props.stops.flatMap(stop => stop.pos ?? []))
+  const known = props.route?.line ?? (props.board ? corners() : positions())
   if (known.length === 0) return { center: toLngLat(INDONESIA.center), zoom: INDONESIA.zoom }
   return { bounds: boundsOf(known), fitBoundsOptions: { padding: padding(), maxZoom: 16 } }
 }
 
-function cornersOf({ drawing, isEmpty }: Board): LatLon[] {
-  if (isEmpty.value) return []
-  const { left, top, right, bottom } = boxOf(drawing.value.strokes)
+const positions = () => props.stops.flatMap(stop => stop.pos ?? [])
+
+/** Dua sudut yang memuat gambarnya. */
+function corners(): LatLon[] {
+  if (!props.board || props.board.isEmpty.value) return []
+  const { left, top, right, bottom } = sketchBox(props.board)
   return [fromPlane({ x: left, y: top }), fromPlane({ x: right, y: bottom })]
 }
 
@@ -255,6 +272,8 @@ function createMarkerElement(letter: string | null, label: string) {
   element.setAttribute('role', 'img')
   element.setAttribute('aria-label', letter ? `${letter}: ${label}` : label)
   element.className = letter ? 'stop-marker' : 'via-marker'
+  // Goresan boleh dimulai tepat di patoknya.
+  if (props.tool) element.classList.add('pointer-events-none')
   if (letter) render(h(StopPost, { letter }), element)
   return element
 }

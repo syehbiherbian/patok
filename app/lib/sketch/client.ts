@@ -26,6 +26,8 @@ export interface SpotsAsk {
 export interface Spot {
   move: Move
   snap: Snap
+  /** Titik di jalan tempat rutenya berangkat, kalau posisinya dicari dari tempat mulai yang dipilih user. */
+  start?: Point
 }
 
 /** `replaced` berarti gambarnya sudah diubah lagi sebelum pencariannya selesai. */

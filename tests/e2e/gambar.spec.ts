@@ -1,11 +1,14 @@
 import type { Page } from '@playwright/test'
+import type { LatLon } from '../../app/lib/types'
+import type { TraceCall } from './fakes'
 import { expect, test } from '@playwright/test'
 import { toPlane } from '../../app/lib/sketch/plane'
 import { BLOCK } from '../city'
-import { browserLink, downloadGpx, drag, fakeServers, readLink } from './fakes'
+import { ALUN_ALUN, browserLink, downloadGpx, drag, fakeServers, readLink, tipOf } from './fakes'
 
 test.use({
-  geolocation: { latitude: -6.2, longitude: 106.83 },
+  // Lokasi yang meleset sejauh ini hanya menggeser petanya, tanpa jadi tempat mulai.
+  geolocation: { latitude: -6.2, longitude: 106.83, accuracy: 1000 },
   permissions: ['geolocation'],
   // Kameranya langsung sampai, jadi tesnya tidak menunggu peta terbang.
   contextOptions: { reducedMotion: 'reduce' },
@@ -45,6 +48,12 @@ async function drawSquare(page: Page, isTouch: boolean, size = 150) {
 const finish = async (page: Page) => {
   await page.getByRole('button', { name: 'Jadikan rute' }).click()
   await expect(page.getByRole('button', { name: 'Ubah gambar' })).toBeVisible()
+}
+
+/** Titik kuning di awal gambarnya. */
+async function dotAt(page: Page) {
+  const box = (await page.locator('[data-sketch] circle').first().boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
 test('gambar tangan jadi rute yang mengikuti jalan, dengan mode yang dipilih', async ({ page, isMobile }) => {
@@ -165,17 +174,12 @@ test('gambarnya bisa digeser dan diputar', async ({ page, isMobile }) => {
   await openBoard(page)
   const start = await drawSquare(page, isMobile)
   await page.getByRole('button', { name: 'Geser' }).click()
-  const circle = page.locator('[data-sketch] circle').first()
-  const at = async () => {
-    const box = (await circle.boundingBox())!
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  }
-  const before = await at()
+  const before = await dotAt(page)
   expect(Math.hypot(before.x - start.x, before.y - start.y)).toBeLessThan(3)
 
   const [x, y] = [start.x + 75, start.y + 75]
   await drag(page, Array.from({ length: 9 }, (_, i): [number, number] => [x + i * 5, y + i * 2]), isMobile)
-  const moved = await at()
+  const moved = await dotAt(page)
   expect(moved.x - before.x).toBeCloseTo(40, 0)
   expect(moved.y - before.y).toBeCloseTo(16, 0)
 
@@ -187,13 +191,13 @@ test('gambarnya bisa digeser dan diputar', async ({ page, isMobile }) => {
     const angle = i / 9 * Math.PI / 2
     return [middle.x + from.x * Math.cos(angle) - from.y * Math.sin(angle), middle.y + from.x * Math.sin(angle) + from.y * Math.cos(angle)]
   }), isMobile)
-  const turned = await at()
+  const turned = await dotAt(page)
   expect(Math.hypot(turned.x - (moved.x + 150), turned.y - moved.y)).toBeLessThan(4)
   await expect(likeness(page)).toBeVisible()
 
   await page.getByRole('button', { name: 'Urungkan' }).click()
   await page.getByRole('button', { name: 'Urungkan' }).click()
-  await expect.poll(async () => Math.round((await at()).x - before.x)).toBe(0)
+  await expect.poll(async () => Math.round((await dotAt(page)).x - before.x)).toBe(0)
 })
 
 test('tombol kembali membuka gambarnya lagi, lalu halaman awal', async ({ page, isMobile }) => {
@@ -294,5 +298,145 @@ test.describe('tanpa izin lokasi', () => {
     await startDrawing(page)
     await page.getByRole('button', { name: 'Ke lokasi saya' }).click()
     await expect(page.getByRole('alert')).toContainText('cari nama tempatnya di atas')
+  })
+})
+
+test.describe('tempat mulai', () => {
+  const marker = (page: Page) => page.locator('[data-stop="A"]')
+  const moveToA = (page: Page) => page.getByRole('button', { name: 'Pindah ke patok A' })
+
+  async function startFrom(page: Page, place: RegExp, mode?: string) {
+    await startDrawing(page, mode)
+    await page.getByLabel('Cari tempat').fill('bandung')
+    await page.getByLabel('Cari tempat').press('Enter')
+    await page.getByRole('button', { name: place }).click()
+    await expect(page.getByRole('button', { name: 'Bentuk' })).toBeEnabled()
+  }
+
+  /** Garis ke-`count` yang dikirim ke server berangkat dari jalan di dekat sini, kurang dari satu blok. */
+  async function expectStartAt(place: LatLon, traceCalls: TraceCall[], count: number) {
+    await expect.poll(() => traceCalls.length).toBe(count)
+    const [a, b] = [toPlane(traceCalls[count - 1]!.shape[0]!), toPlane(place)]
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(BLOCK)
+  }
+
+  test('bentuk siap pakai berangkat dari tempat yang dicari, sampai ke GPX-nya', async ({ page }) => {
+    const { traceCalls, problems } = await fakeServers(page, { streets: () => true })
+    await startFrom(page, /^Alun-Alun Bandung/, 'Sepeda')
+    await expect(page.getByRole('heading', { name: 'Mulai dari Alun-Alun Bandung' })).toBeVisible()
+    await expect(marker(page)).toHaveAccessibleName('A: Alun-Alun Bandung')
+    await page.getByRole('button', { name: 'Bentuk' }).click()
+    await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Kucing' }).click()
+    await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
+    await finish(page)
+    await expectStartAt(ALUN_ALUN, traceCalls, 1)
+    await expect(marker(page)).toHaveAccessibleName('A: Alun-Alun Bandung')
+    await expect(page.getByText('Mulai dari Alun-Alun Bandung')).toBeVisible()
+
+    const file = await downloadGpx(page)
+    expect(file.name).toBe('kucing-dari-alun-alun-bandung-sepeda.gpx')
+    expect(file.gpx).toContain('<name>Kucing dari Alun-Alun Bandung (sepeda)</name>')
+    expect(file.gpx).toContain(`<wpt lat="${ALUN_ALUN.lat.toFixed(6)}" lon="${ALUN_ALUN.lon.toFixed(6)}"><name>Alun-Alun Bandung</name></wpt>`)
+
+    // Posisi lain dari pencarian yang sama juga berangkat dari sana.
+    await page.getByRole('button', { name: 'Ubah gambar' }).click()
+    await expect(page.getByLabel('Cari tempat')).toHaveValue('Alun-Alun Bandung')
+    await page.getByRole('button', { name: 'Posisi berikutnya' }).click()
+    await expect(page.getByText(/^Posisi 2\/\d$/)).toBeVisible()
+    await finish(page)
+    await expectStartAt(ALUN_ALUN, traceCalls, 2)
+    expect(traceCalls[1]!.shape).not.toEqual(traceCalls[0]!.shape)
+    expect(problems).toEqual([])
+  })
+
+  for (const isBackwards of [false, true]) {
+    test(isBackwards ? 'goresan yang berakhir di patoknya juga berangkat dari sana' : 'goresan bisa ditarik dari badan patoknya', async ({ page, isMobile }) => {
+      const { traceCalls } = await fakeServers(page, { streets: () => true })
+      await startFrom(page, /^Alun-Alun Bandung/)
+      const tip = await tipOf(page, 'A')
+      const away = Array.from({ length: 10 }, (_, i): [number, number] => [tip.x + 30 + i * 8, tip.y + 4 + i * 5])
+      const points: [number, number][] = [[tip.x, tip.y - 35], [tip.x + 4, tip.y - 20], ...away]
+      await drag(page, isBackwards ? points.reverse() : points, isMobile)
+      await expect(likeness(page)).toBeVisible()
+      const dot = await dotAt(page)
+      expect(Math.hypot(dot.x - tip.x, dot.y - tip.y)).toBeLessThan(2)
+      await finish(page)
+      await expectStartAt(ALUN_ALUN, traceCalls, 1)
+    })
+  }
+
+  test('gambar di tempat lain bisa dipindah ke patoknya, dan menempel seperti magnet', async ({ page, isMobile }) => {
+    await fakeServers(page, { streets: () => true })
+    await startFrom(page, /^Alun-Alun Bandung/)
+    const pinned = page.getByText('Mulai dari Alun-Alun Bandung')
+    await drawSquare(page, isMobile)
+    await moveToA(page).click()
+    await expect(pinned).toBeVisible()
+    await expect(moveToA(page)).toHaveCount(0)
+    // Selama masih mencari posisi, tombolnya bernama "Mencari".
+    await expect(page.getByRole('button', { name: /^(Cari posisi pas|Posisi berikutnya)$/ })).toBeEnabled()
+    await expect.poll(async () => {
+      const [dot, tip] = [await dotAt(page), await tipOf(page, 'A')]
+      return Math.hypot(dot.x - tip.x, dot.y - tip.y)
+    }).toBeLessThan(10)
+
+    // Pegangannya memutar gambarnya di sekitar titik mulainya.
+    const start = await dotAt(page)
+    const handle = (await page.locator('[data-sketch-handle]').boundingBox())!
+    const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2]
+    await drag(page, Array.from({ length: 9 }, (_, i): [number, number] => [x - i * 3, y - i * 2]), isMobile)
+    await expect(pinned).toBeVisible()
+    const after = await dotAt(page)
+    expect(Math.hypot(after.x - start.x, after.y - start.y)).toBeLessThan(2)
+
+    // Ditarik menjauhi patoknya, lalu dikembalikan sampai hampir di tempatnya.
+    const frame = (await page.locator('[data-sketch-frame]').boundingBox())!
+    const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
+    const [dx, dy] = [middle.x - after.x, middle.y - after.y].map(gap => gap / Math.hypot(middle.x - after.x, middle.y - after.y)) as [number, number]
+    const slide = (from: number, to: number) => drag(page, Array.from({ length: 11 }, (_, i): [number, number] => {
+      const away = from + (to - from) * i / 10
+      return [middle.x + dx * away, middle.y + dy * away]
+    }), isMobile)
+    await slide(0, 70)
+    await expect(moveToA(page)).toBeVisible()
+    await slide(70, 8)
+    await expect(pinned).toBeVisible()
+    const back = await dotAt(page)
+    expect(Math.hypot(back.x - after.x, back.y - after.y)).toBeLessThan(10)
+  })
+
+  test('tempat mulainya bisa dihapus, dan kota tidak jadi tempat mulai', async ({ page }) => {
+    await fakeServers(page, { streets: () => true })
+    await startFrom(page, /^Alun-Alun Bandung/)
+    await expect(marker(page)).toBeVisible()
+    await page.getByRole('button', { name: 'Hapus tempat mulai' }).click()
+    await expect(marker(page)).toHaveCount(0)
+    await expect(page.getByLabel('Cari tempat')).toHaveValue('')
+    await expect(page.getByRole('heading', { name: /^(Gambar pakai satu jari|Tahan dan tarik untuk menggambar)$/ })).toBeVisible()
+
+    await page.getByLabel('Cari tempat').fill('bandung')
+    await page.getByRole('button', { name: 'Cari', exact: true }).click()
+    await page.getByRole('button', { name: /^Bandung Jawa Barat/ }).click()
+    await expect(page.getByLabel('Cari tempat')).toHaveValue('Bandung')
+    await expect(page.getByRole('button', { name: 'Cari', exact: true })).toBeVisible()
+    await expect(marker(page)).toHaveCount(0)
+  })
+
+  test.describe('dari lokasi perangkat', () => {
+    test.use({ geolocation: { latitude: ALUN_ALUN.lat, longitude: ALUN_ALUN.lon, accuracy: 20 } })
+
+    test('rutenya berangkat dari sana, tapi lokasinya tidak ditulis di GPX', async ({ page }) => {
+      const { traceCalls } = await fakeServers(page, { streets: () => true })
+      await openBoard(page)
+      await expect(page.getByRole('heading', { name: 'Mulai dari Lokasi saya' })).toBeVisible()
+      await page.getByRole('button', { name: 'Bentuk' }).click()
+      await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Hati' }).click()
+      await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
+      await finish(page)
+      await expectStartAt(ALUN_ALUN, traceCalls, 1)
+      const file = await downloadGpx(page)
+      expect(file.name).toBe('hati-jalan.gpx')
+      expect(file.gpx).not.toContain('<wpt')
+    })
   })
 })

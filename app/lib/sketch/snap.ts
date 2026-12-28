@@ -1,7 +1,7 @@
 import type { Mode } from '../types'
 import type { Drawing } from './drawing'
 import type { Guide } from './guide'
-import type { Tuning } from './match'
+import type { Step, Tuning } from './match'
 import type { Point } from './plane'
 import type { Road } from './roads'
 import { makeGuide, turnGuide } from './guide'
@@ -40,6 +40,13 @@ const AVOID_RADIUS_M = 55
 const AVOID_COST_M = 400
 /** Selisih yang masih wajar untuk menyambung ujung gambar tertutup. */
 const CLOSING_M = 1500
+/** Selama gambarnya diputar, potongan jalan tempat berangkatnya tidak perlu berganti. Dalam satuan bidang. */
+const SAME_START = 60
+
+/** Arah gambarnya dibaca sampai titik ke sekian, supaya getaran di awal goresan tidak berpengaruh. */
+const HEADING = 2
+
+const arcsOf = (steps: Step[] | null) => steps && steps.map(step => step.arc)
 
 /** Menempelkan gambar ke jalan untuk satu mode. Jalannya ditambahkan petak demi petak. */
 export class Snapper {
@@ -68,9 +75,10 @@ export class Snapper {
 
   /**
    * `isMoving` untuk gambar yang sedang digeser: rute sebelumnya dipakai sebagai patokan, jadi jauh
-   * lebih cepat, tapi rute yang sama sekali lain tidak ikut dicari.
+   * lebih cepat, tapi rute yang sama sekali lain tidak ikut dicari. Gambar yang terpasang di tempat
+   * mulai selalu berangkat dari jalan di sekitar titik pertamanya.
    */
-  snap({ strokes, isLoop }: Pick<Drawing, 'strokes' | 'isLoop'>, isMoving = false): Snap | null {
+  snap({ strokes, isLoop, start }: Pick<Drawing, 'strokes' | 'isLoop' | 'start'>, isMoving = false): Snap | null {
     const all = strokes.flat()
     if (all.length < 2 || this.graph.arcCount === 0) return null
     const { tolerance, unit } = scaleOf(all)
@@ -92,12 +100,53 @@ export class Snapper {
     }
     const isGood = () => best !== null && best.snap.similarity >= (isMoving ? RECOGNIZABLE : GOOD) && !this.isLost(best.arcs, guide, tolerance)
 
-    if (isMoving && this.previous) consider(this.follow(guide, tuning(NARROW_M), isLoop, this.previous, CLOSING_M / unit))
-    for (const slack of WIDE_M) if (!isGood()) consider(this.search(guide, tuning(slack), isLoop))
+    const routes = start ? this.fromStart(guide, tuning, isLoop, isMoving) : this.fromAnywhere(guide, tuning, isLoop, isMoving, CLOSING_M / unit)
+    for (const arcs of routes) {
+      consider(arcs)
+      if (isGood()) break
+    }
     // Tidak ada jalan pulang, misalnya karena searah. Rute terbuka masih lebih berguna daripada tidak ada.
-    if (!best && isLoop) consider(this.search(guide, tuning(WIDE_M.at(-1)!), false))
+    if (!best && isLoop) {
+      const widest = tuning(WIDE_M.at(-1)!)
+      if (!start) consider(this.search(guide, widest, false))
+      else for (const arc of this.startsOf(guide)) if (!best) consider(arcsOf(this.matcher.open(guide, widest, null, arc)))
+    }
     this.previous = best?.arcs ?? null
     return best?.snap ?? null
+  }
+
+  /** Rute yang boleh berangkat dari mana saja, dari cara mencari yang paling cepat. */
+  private* fromAnywhere(guide: Guide, tuning: (slackM: number) => Tuning, isLoop: boolean, isMoving: boolean, closing: number) {
+    if (isMoving && this.previous) yield this.follow(guide, tuning(NARROW_M), isLoop, this.previous, closing)
+    for (const slack of WIDE_M) yield this.search(guide, tuning(slack), isLoop)
+  }
+
+  /**
+   * Rute yang harus berangkat dari jalan di sekitar titik pertama gambarnya. Jalan terdekat bisa saja
+   * jalan tol atau searah menjauh, jadi jalan di sebelahnya ikut dicoba sebelum mencari lebih lebar.
+   */
+  private* fromStart(guide: Guide, tuning: (slackM: number) => Tuning, isLoop: boolean, isMoving: boolean) {
+    const starts = this.startsOf(guide)
+    const route = (arc: number, slackM: number, limits: Float64Array | null = null) =>
+      arcsOf(isLoop ? this.matcher.loop(guide, tuning(slackM), arc, limits) : this.matcher.open(guide, tuning(slackM), limits, arc))
+    const { previous } = this
+    if (isMoving && previous && starts.some(arc => this.gap(arc, previous[0]!) < SAME_START)) {
+      yield route(previous[0]!, NARROW_M, this.around(guide, tuning(NARROW_M), previous))
+    }
+    const [narrow, ...wider] = WIDE_M
+    for (const arc of starts) yield route(arc, narrow!)
+    for (const slack of wider) if (starts.length > 0) yield route(starts[0]!, slack)
+  }
+
+  private startsOf({ points }: Guide) {
+    const at = (i: number): Point => ({ x: points[i * 2]!, y: points[i * 2 + 1]! })
+    return this.matcher.startsNear(at(0), at(Math.min(HEADING, points.length / 2 - 1)))
+  }
+
+  /** Titik-titik di jalan tempat rutenya bisa berangkat dari sini, dari yang terdekat. */
+  startsNear(point: Point): Point[] {
+    const { headX, headY } = this.graph
+    return this.matcher.startsNear(point).map(arc => ({ x: headX[arc]!, y: headY[arc]! }))
   }
 
   private search(guide: Guide, tuning: Tuning, isLoop: boolean) {
@@ -111,8 +160,7 @@ export class Snapper {
 
   /** Seperti `search`, tapi hanya di sekitar rute yang sudah ada. */
   private follow(guide: Guide, tuning: Tuning, isLoop: boolean, previous: number[], closing: number) {
-    const near = (prices: Float64Array, extra = 0) => prices.map(price => price + tuning.slack + extra)
-    const path = this.matcher.open(guide, tuning, near(this.matcher.prices(guide, tuning, previous)))
+    const path = this.matcher.open(guide, tuning, this.around(guide, tuning, previous))
     if (!path) return null
     if (!isLoop || path.length < 8) return path.map(step => step.arc)
     const { arc, at } = this.anchor(guide.points, path)
@@ -120,8 +168,18 @@ export class Snapper {
     // Rute terbuka tadi, dimulai dari jangkarnya. Sambungan di bekas ujungnya belum diketahui.
     const middle = path.findIndex(step => step.arc === arc && step.at === at)
     const opened = [...path.slice(middle), ...path.slice(0, middle + 1)].map(step => step.arc)
-    const loop = this.matcher.loop(turned, tuning, arc, near(this.matcher.prices(turned, tuning, opened), closing))
+    const loop = this.matcher.loop(turned, tuning, arc, this.around(turned, tuning, opened, closing))
     return loop && this.startNear(loop.map(step => step.arc), guide.points[0]!, guide.points[1]!)
+  }
+
+  /** Batas biaya supaya yang dicari hanya jalan di sekitar rute ini. */
+  private around(guide: Guide, tuning: Tuning, route: number[], extra = 0) {
+    return this.matcher.prices(guide, tuning, route).map(price => price + tuning.slack + extra)
+  }
+
+  private gap(a: number, b: number) {
+    const { headX, headY } = this.graph
+    return Math.hypot(headX[a]! - headX[b]!, headY[a]! - headY[b]!)
   }
 
   /** Langkah di sekitar pertengahan rute yang paling dekat dengan gambarnya. */

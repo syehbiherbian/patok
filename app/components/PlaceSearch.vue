@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import type { Place } from '~/lib/places'
-import type { LatLon } from '~/lib/types'
-import { mdiMagnify } from '@mdi/js'
+import type { MapSpot, Place } from '~/lib/places'
+import { mdiClose, mdiMagnify } from '@mdi/js'
 import { searchPlaces } from '~/lib/places'
 
-const props = defineProps<{ near: () => LatLon | null }>()
-const emit = defineEmits<{ pick: [place: Place] }>()
+/** `picked` adalah nama tempat yang sedang dipakai. Selama namanya masih tertulis, tombolnya untuk menghapusnya. */
+const props = defineProps<{ near: () => MapSpot, picked: string | null }>()
+const emit = defineEmits<{ pick: [place: Place], clear: [] }>()
 
 const inputId = useId()
-const text = ref('')
+const text = ref(props.picked ?? '')
 const isSearching = ref(false)
 const places = shallowRef<Place[] | null>(null)
 const problem = ref('')
+
+const isPicked = computed(() => props.picked !== null && text.value === props.picked)
+watch(() => props.picked, (now, before) => {
+  if (now !== null) text.value = now
+  else if (text.value === before) text.value = ''
+})
 
 async function search() {
   const query = text.value.trim()
@@ -36,6 +42,9 @@ function close() {
   places.value = null
   problem.value = ''
 }
+
+/** Nama yang sudah dipilih langsung diganti begitu user mengetik nama lain. */
+const selectPicked = (event: FocusEvent) => isPicked.value && (event.target as HTMLInputElement).select()
 </script>
 
 <template>
@@ -50,11 +59,17 @@ function close() {
         autocomplete="off"
         spellcheck="false"
         placeholder="Cari tempat atau jalan"
-        class="h-11 min-w-0 flex-1 border-2 border-r-0 border-ink bg-white px-3 placeholder:text-ink/60"
+        class="h-11 min-w-0 flex-1 border-2 border-r-0 border-ink bg-white px-3 text-ellipsis placeholder:text-ink/60"
         :aria-describedby="problem ? `${inputId}-problem` : undefined"
+        @focus="selectPicked"
       >
-      <button type="submit" class="grid size-11 shrink-0 place-items-center border-2 border-ink bg-white text-xl hover:bg-sun active:bg-sun" aria-label="Cari">
-        <SvgIcon :path="mdiMagnify" :class="{ 'animate-pulse': isSearching }" />
+      <button
+        :type="isPicked ? 'button' : 'submit'"
+        class="grid size-11 shrink-0 place-items-center border-2 border-ink bg-white text-xl hover:bg-sun active:bg-sun"
+        :aria-label="isPicked ? 'Hapus tempat mulai' : 'Cari'"
+        @click="isPicked && emit('clear')"
+      >
+        <SvgIcon :path="isPicked ? mdiClose : mdiMagnify" :class="{ 'animate-pulse': isSearching }" />
       </button>
     </div>
     <div v-if="places?.length || problem" class="absolute inset-x-0 top-full z-20 mt-2 border-2 border-ink bg-white shadow-hard">

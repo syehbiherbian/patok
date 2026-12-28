@@ -1,8 +1,9 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { drag, fakeServers, pinch } from './fakes'
 
 test.use({
-  geolocation: { latitude: -6.2, longitude: 106.83 },
+  geolocation: { latitude: -6.2, longitude: 106.83, accuracy: 1000 },
   permissions: ['geolocation'],
   contextOptions: { reducedMotion: 'reduce' },
   // HP kecil dengan bilah alamat yang masih terlihat.
@@ -39,24 +40,31 @@ test('dua jari menggerakkan peta tanpa meninggalkan coretan', async ({ page }) =
   await expect(page.getByRole('button', { name: 'Urungkan' })).toBeDisabled()
 })
 
-test('ukuran petanya tetap apa pun pesannya, karena cubitan batal kalau petanya berubah ukuran', async ({ page }) => {
-  const heights = await page.evaluateHandle(() => {
-    const seen = new Set<number>()
-    new ResizeObserver(([entry]) => seen.add(Math.round(entry!.contentRect.height))).observe(document.querySelector('.maplibregl-map')!)
-    return seen
-  })
+/** Semua tinggi peta yang pernah terjadi sejak sekarang. */
+const mapHeights = (page: Page) => page.evaluateHandle(() => {
+  const seen = new Set<number>()
+  new ResizeObserver(([entry]) => seen.add(Math.round(entry!.contentRect.height))).observe(document.querySelector('.maplibregl-map')!)
+  return seen
+})
+
+/** Menggambar lingkaran di tengah peta, atau di sebelahnya. */
+async function drawCircle(page: Page, radius: number, aside = 0) {
   const box = (await page.locator('[data-sketch]').boundingBox())!
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
-  const draw = (radius: number) => drag(page, Array.from({ length: 13 }, (_, i): [number, number] => [x + radius * Math.sin(i / 6 * Math.PI), y - radius * Math.cos(i / 6 * Math.PI)]), true)
+  const [x, y] = [box.x + box.width / 2 + aside, box.y + box.height / 2]
+  await drag(page, Array.from({ length: 13 }, (_, i): [number, number] => [x + radius * Math.sin(i / 6 * Math.PI), y - radius * Math.cos(i / 6 * Math.PI)]), true)
+}
+
+test('ukuran petanya tetap apa pun pesannya, karena cubitan batal kalau petanya berubah ukuran', async ({ page }) => {
+  const heights = await mapHeights(page)
 
   // Lebih kecil dari satu blok kota, jadi tidak ada jalan yang bisa mengikutinya.
-  await draw(12)
+  await drawCircle(page, 12)
   await expect(page.getByText('Jalannya terlalu jarang')).toBeVisible()
   await page.getByRole('button', { name: 'Hapus gambar' }).click()
   await page.getByRole('button', { name: 'Geser' }).click()
   await expect(page.getByRole('heading', { name: 'Geser peta ke tempatnya' })).toBeVisible()
   await page.getByRole('button', { name: 'Pensil' }).click()
-  await draw(80)
+  await drawCircle(page, 80)
   await expect(page.getByText('Timpa garisnya untuk memperbaiki')).toBeVisible()
   await page.getByRole('button', { name: 'Cari posisi pas' }).click()
   await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
@@ -84,4 +92,21 @@ test('semua alatnya terlihat di layar kecil, dan kotak pengaturnya tidak tertutu
     const isOnTop = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-sketch-handle]') !== null, [handle.x + handle.width * dx, handle.y + handle.height * dy])
     expect(isOnTop).toBe(true)
   }
+})
+
+test('ukuran petanya juga tetap selama ada tempat mulai, sepanjang apa pun namanya', async ({ page }) => {
+  const heights = await mapHeights(page)
+  await page.getByLabel('Cari tempat').fill('museum')
+  await page.getByRole('button', { name: 'Cari', exact: true }).click()
+  await page.getByRole('button', { name: /^Museum Konferensi Asia Afrika/ }).click()
+  await expect(page.getByRole('heading', { name: 'Mulai dari Museum Konferensi Asia Afrika' })).toBeVisible()
+  await drawCircle(page, 12, 90)
+  await expect(page.getByText('Jalannya terlalu jarang')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pindah ke patok A' })).toBeInViewport({ ratio: 1 })
+  await page.getByRole('button', { name: 'Hapus gambar' }).click()
+  await page.getByRole('button', { name: 'Bentuk' }).click()
+  await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Hati' }).click()
+  await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
+  await expect(page.getByText('Mulai dari Museum Konferensi Asia Afrika')).toBeInViewport({ ratio: 1 })
+  expect(await heights.evaluate(seen => [...seen])).toHaveLength(1)
 })

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import type { Drawing } from '~/lib/sketch/drawing'
 import type { Point } from '~/lib/sketch/plane'
 import type { Road } from '~/lib/sketch/roads'
 import type { Mode } from '~/lib/types'
-import { metersPerUnit, TILE_UNITS } from '~/lib/sketch/plane'
+import { pin, transform } from '~/lib/sketch/drawing'
+import { metersPerUnit, TILE_UNITS, toLatLon } from '~/lib/sketch/plane'
 import { RECOGNIZABLE, Snapper } from '~/lib/sketch/snap'
 import { BLOCK, cityRoads } from '../city'
 
@@ -198,5 +200,80 @@ describe('kalau jalannya tidak cocok', () => {
     const points = pointsOf(snapper.snap(street)!.line)
     expect(points.some(([x, y]) => y === BLOCK * 8.5 && Math.abs(x - 1500) < 40)).toBe(false)
     expect(points.some(([, y]) => y !== BLOCK * 8.5)).toBe(true)
+  })
+})
+
+describe('berangkat dari tempat yang dipilih', () => {
+  const [left, top, right, bottom] = [6.5, 6.5, 12.5, 12.5].map(value => value * BLOCK) as [number, number, number, number]
+  const square = (x = left, y = top): Drawing => ({ strokes: [path([x, y], [x + right - left, y], [x + right - left, y + bottom - top], [x, y + bottom - top], [x, y])], isLoop: true, name: '' })
+  const pinned = (drawing: Drawing, x: number, y: number) => {
+    const result = pin(drawing, { name: 'Monas', pos: toLatLon(at(x, y)) }, Infinity)
+    expect(result.start).toBeDefined()
+    return result
+  }
+  const gapTo = (point: [number, number] | undefined, x: number, y: number) => Math.hypot(point![0] - x, point![1] - y)
+
+  // Di jalan mendatar, lima puluh satuan di luar jalan tegak yang diikuti sisi kiri kotaknya.
+  const [x, y] = [left - 50, BLOCK * 9.5]
+
+  it('gambar tertutup berangkat dan pulang di jalan terdekat dari sana', () => {
+    const drawing = pinned(square(), x, y)
+    const free = pointsOf(city('jalan').snap({ ...drawing, start: undefined })!.line)
+    expect(free[0]).toEqual([left, y])
+
+    const snap = city('jalan').snap(drawing)!
+    const points = pointsOf(snap.line)
+    expect(gapTo(points[0], x, y)).toBeLessThan(20)
+    expect(points.at(-1)).toEqual(points[0])
+    expect(snap.similarity).toBeGreaterThan(0.7)
+  })
+
+  it('garis terbuka berangkat dari sana, walaupun jalan lain lebih searah', () => {
+    const line = { ...drawn([path([x, y], [x + 10, BLOCK * 8.5], [x + BLOCK * 14, BLOCK * 8.5])]), name: '' }
+    expect(gapTo(pointsOf(city('jalan').snap(line)!.line)[0], x, y)).toBeGreaterThan(50)
+    const points = pointsOf(city('jalan').snap(pinned(line, x, y))!.line)
+    expect(gapTo(points[0], x, y)).toBeLessThan(20)
+    expect(points.at(-1)![1]).toBe(BLOCK * 8.5)
+    expect(points.at(-1)![0]).toBeGreaterThan(x + BLOCK * 13)
+  })
+
+  it('selama gambarnya dibesarkan di tempat itu pun berangkatnya tetap dari sana', () => {
+    const snapper = city('jalan')
+    const drawing = pinned(square(), x, y)
+    snapper.snap(drawing)
+    for (const scale of [1.05, 1.1, 1.15]) {
+      const points = pointsOf(snapper.snap(transform(drawing, { pivot: drawing.strokes[0]![0]!, dx: 0, dy: 0, angle: 0, scale }), true)!.line)
+      expect(gapTo(points[0], x, y)).toBeLessThan(20)
+      expect(points.at(-1)).toEqual(points[0])
+    }
+  })
+
+  it('mobil tidak berangkat dari jalan tol yang kebetulan paling dekat', () => {
+    const toll: Road = { tags: { class: 'motorway', toll: 1, oneway: 1, brunnel: 'bridge', layer: 1 }, points: [64, 1130, 4032, 1130] }
+    const line = { ...drawn([path([1000, 1125], [2400, 1125])]), name: '' }
+    const points = pointsOf(city('mobil', [...cityRoads(), toll]).snap(pinned(line, 1000, 1125))!.line)
+    expect(points[0]![1]).toBe(BLOCK * 8.5)
+    expect(points.some(([, y]) => y === 1130)).toBe(false)
+  })
+
+  it('kalau jalan terdekatnya buntu, berangkat dari jalan di sebelahnya', () => {
+    // Jalan searah yang hanya bisa dimasuki, dan panjangnya cukup untuk dianggap jalan sungguhan.
+    const trap: Road = { tags: { class: 'minor', oneway: 1, brunnel: 'bridge', layer: 1 }, points: [left - 20, 3000, left - 20, 200] }
+    const snap = city('mobil', [...cityRoads(), trap]).snap(pinned(square(), left - 18, y))!
+    const points = pointsOf(snap.line)
+    expect(points.at(-1)).toEqual(points[0])
+    expect(gapTo(points[0], left - 18, y)).toBeLessThan(20)
+    expect(points[0]![0]).not.toBe(left - 20)
+    expect(snap.similarity).toBeGreaterThan(0.85)
+  })
+
+  it('tempat yang jauh dari jalan tetap jadi titik berangkat, lewat jalan yang paling dekat', () => {
+    const roads = cityRoads()
+    const middle = BLOCK * 9.5
+    // Taman empat kali empat blok tanpa jalan di sekeliling tempatnya.
+    const park = roads.filter(({ points: [ax, ay, bx] }) => ax === bx ? Math.abs(ax! - middle) >= BLOCK * 2 : Math.abs(ay! - middle) >= BLOCK * 2)
+    const points = pointsOf(city('jalan', park).snap(pinned(square(), middle + 10, middle))!.line)
+    expect(gapTo(points[0], middle + BLOCK * 2, middle)).toBeLessThan(20)
+    expect(points.at(-1)).toEqual(points[0])
   })
 })

@@ -1,3 +1,4 @@
+import type { StartPlace } from './sketch/drawing'
 import type { LatLon, Stop } from './types'
 
 /** Nama yang ditampilkan untuk tiap titik. Titik tanpa nama disebut menurut perannya. */
@@ -12,6 +13,9 @@ export function labelStops(stops: Stop[]): string[] {
     return i === 0 ? 'Titik awal' : 'Tujuan'
   })
 }
+
+/** Lokasi yang dibaca dari perangkatnya tidak punya nama. */
+export const startLabel = (place: StartPlace) => place.name || 'Lokasi saya'
 
 /** Huruf titik utama, sama seperti di Google Maps. Titik geser tidak punya huruf. */
 export function stopLetters(stops: Stop[]): (string | null)[] {

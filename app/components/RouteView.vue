@@ -2,6 +2,7 @@
 import type { Planner } from '~/lib/planner'
 import type { Place } from '~/lib/places'
 import type { Board } from '~/lib/sketch/board'
+import type { StartPlace } from '~/lib/sketch/drawing'
 import type { Tool } from '~/lib/sketch/tools'
 import type { LatLon, Stop } from '~/lib/types'
 import { mdiDownload, mdiPencil, mdiRedo, mdiTrashCanOutline, mdiUndo } from '@mdi/js'
@@ -10,22 +11,26 @@ import { buildGpx, gpxFileName } from '~/lib/gpx/build'
 import { MODE_LABEL } from '~/lib/modes'
 import { similarity } from '~/lib/sketch/similarity'
 import { toPlane } from '~/lib/sketch/plane'
-import { stopLetters, whereToLook } from '~/lib/stops'
+import { INDONESIA, startLabel, stopLetters, whereToLook } from '~/lib/stops'
 
 const props = defineProps<{ planner: Planner, board: Board }>()
 const { phase, link, drawing, mode, changedFrom, stops, stopToPlace, route, isRouting, canDownload } = props.planner
 const { chooseMode, placeStop, moveStop, addVia } = props.planner
-const { canUndo, canRedo, undo, redo, clear, isEmpty } = props.board
+const { canUndo, canRedo, undo, redo, clear, isEmpty, start, setStart } = props.board
 
 const map = useTemplateRef('map')
 
 const tool = ref<Tool>('pencil')
 const isSketch = computed(() => phase.value === 'draw' || drawing.value !== null)
-/** Rute dari gambar tidak punya titik bernama. Yang ditandai hanya tempat mulainya. */
+const markAt = (pos: LatLon, name: string): Stop => ({ name, via: false, pos, guess: null })
+const markStart = (place: StartPlace) => markAt(place.pos, startLabel(place))
+/** Di gambar, yang ditandai hanya tempat mulainya. */
 const shownStops = computed((): Stop[] => {
   if (!isSketch.value) return stops.value
-  const start = phase.value === 'map' && route.value?.line[0]
-  return start ? [{ name: 'Titik mulai', via: false, pos: start, guess: null }] : []
+  if (phase.value === 'draw') return start.value ? [markStart(start.value)] : []
+  if (drawing.value?.start) return [markStart(drawing.value.start)]
+  const first = route.value?.line[0]
+  return first ? [markAt(first, 'Titik mulai')] : []
 })
 
 // Dari jarak ini gambar selebar layar HP jadi rute yang wajar: lari di bawah 15 km, atau lebih jauh
@@ -33,10 +38,19 @@ const shownStops = computed((): Stop[] => {
 const sketchZoom = computed(() => mode.value === 'jalan' ? 13.3 : 12.5)
 /** Kota langsung didekati supaya bisa segera digambari. Yang seluas provinsi ditampilkan utuh dulu. */
 const WIDE_DEGREES = 0.5
-const goToPlace = ({ pos, extent }: Place) => steer((map) => {
-  if (extent && Math.max(extent[2] - extent[0], extent[1] - extent[3]) > WIDE_DEGREES) map.goToArea(extent)
-  else map.goTo(pos, sketchZoom.value)
-})
+function goToPlace({ name, pos, extent, isArea }: Place) {
+  setStart(isArea ? null : { name, pos })
+  steer((map) => {
+    if (extent && Math.max(extent[2] - extent[0], extent[1] - extent[3]) > WIDE_DEGREES) map.goToArea(extent)
+    else map.goTo(pos, sketchZoom.value)
+  })
+}
+/** Di komputer, lokasinya sering hanya perkiraan yang meleset beberapa kilometer. */
+const EXACT_M = 250
+function goToLocation(pos: LatLon, accuracyM: number) {
+  setStart(accuracyM <= EXACT_M ? { name: '', pos } : null)
+  steer(map => map.goTo(pos, sketchZoom.value))
+}
 
 /** Petanya dimuat belakangan, jadi tujuan yang dipilih sebelum itu disimpan dulu. */
 type MapView = NonNullable<typeof map.value>
@@ -49,11 +63,13 @@ watch(map, (ready) => {
   if (ready) waiting?.(ready)
   waiting = null
 })
+// Tempat mulai dari gambar sebelumnya masih dipakai, jadi petanya langsung dibuka di sana.
+if (phase.value === 'draw' && isEmpty.value && start.value) steer(map => map.goTo(start.value!.pos, sketchZoom.value))
 // Posisi yang baru ditemukan bisa berada di luar layar.
 watch(props.board.isFlying, isFlying => isFlying || map.value?.showSketch())
 const closeSketch = () => history.back()
 const zoom = computed(() => map.value?.zoom ?? 0)
-const near = () => zoom.value > 8 ? map.value!.center() : null
+const near = () => map.value ? { center: map.value.center(), zoom: zoom.value } : INDONESIA
 
 const placing = computed(() => {
   const index = stopToPlace.value
@@ -90,8 +106,11 @@ watch(route, () => {
 /** Isinya diambil dari rute yang sama dengan yang digambar di peta. */
 function download() {
   if (!route.value) return
-  const title = drawing.value ? drawing.value.name || 'Gambar rute' : undefined
-  const file = new Blob([buildGpx(route.value, stops.value, title)], { type: 'application/gpx+xml' })
+  // Lokasi yang dibaca dari perangkatnya tidak bernama, jadi tidak ikut ditulis.
+  const place = drawing.value?.start?.name ? drawing.value.start : null
+  const title = drawing.value ? `${drawing.value.name || 'Gambar rute'}${place ? ` dari ${place.name}` : ''}` : undefined
+  const named = place ? [markStart(place)] : stops.value
+  const file = new Blob([buildGpx(route.value, named, title)], { type: 'application/gpx+xml' })
   const url = URL.createObjectURL(file)
   const anchor = document.createElement('a')
   anchor.href = url
@@ -105,7 +124,7 @@ function download() {
 
 <template>
   <main class="lg:grid lg:h-svh lg:grid-cols-[25rem_1fr] lg:grid-rows-[auto_1fr]" :class="{ 'max-lg:flex max-lg:h-svh max-lg:flex-col': phase === 'draw' }">
-    <SketchBar v-if="phase === 'draw'" :planner :near class="lg:col-span-2" @go-to="goToPlace" />
+    <SketchBar v-if="phase === 'draw'" :planner :board :near class="lg:col-span-2" @go-to="goToPlace" />
     <TopBar v-else :planner class="lg:col-span-2" />
 
     <!--
@@ -144,8 +163,10 @@ function download() {
       :board
       :zoom
       :view="() => map!.view()"
+      :is-visible="pos => map!.isVisible(pos)"
       class="relative lg:col-start-1 lg:row-start-2 lg:overflow-y-auto"
-      @go-to="pos => steer(map => map.goTo(pos, sketchZoom))"
+      @locate="goToLocation"
+      @placed="map?.showSketch()"
     />
 
     <PlaceStop
@@ -166,6 +187,7 @@ function download() {
           <div class="min-w-0 pb-3">
             <h1 tabindex="-1" data-view-heading class="text-[1.7rem] leading-none">{{ mode && MODE_LABEL[mode] }}</h1>
             <p class="mt-2 leading-tight">{{ modeSource }}</p>
+            <p v-if="drawing?.start" class="mt-1 truncate leading-tight">Mulai dari {{ startLabel(drawing.start) }}</p>
             <p v-if="route && route.ascentM !== null && !isRouting" class="mt-1 leading-tight">Naik sekitar {{ formatClimb(route.ascentM) }} m</p>
           </div>
         </div>

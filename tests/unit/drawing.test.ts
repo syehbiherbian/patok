@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { Drawing } from '~/lib/sketch/drawing'
+import type { Drawing, StartPlace } from '~/lib/sketch/drawing'
 import type { Point } from '~/lib/sketch/plane'
-import { addStroke, boxOf, closeLoop, NO_DRAWING, simplify, transform } from '~/lib/sketch/drawing'
+import { addStroke, boxOf, closeLoop, NO_DRAWING, pin, simplify, tieEnds, transform, unpin } from '~/lib/sketch/drawing'
+import { toLatLon } from '~/lib/sketch/plane'
 
 const line = (...pairs: [number, number][]): Point[] => pairs.map(([x, y]) => ({ x, y }))
 const drawing = (...strokes: Point[][]): Drawing => ({ strokes, isLoop: false, name: '' })
-const pairs = (points: Point[]) => points.map(({ x, y }) => [Math.round(x), Math.round(y)])
+// Ditambah nol supaya -0 jadi 0.
+const pairs = (points: Point[]) => points.map(({ x, y }) => [Math.round(x) + 0, Math.round(y) + 0])
 const SQUARE: Drawing = { strokes: [line([0, 0], [100, 0], [100, 100], [0, 100], [0, 0])], isLoop: true, name: 'Kotak' }
 
 describe('menambah goresan', () => {
@@ -105,5 +107,88 @@ describe('menggeser gambar', () => {
   it('memutar dan memperbesar dari titik poros, lalu menggesernya', () => {
     const { strokes } = transform(drawing(line([0, 0], [10, 0])), { pivot: { x: 0, y: 0 }, dx: 5, dy: 0, angle: Math.PI / 2, scale: 2 })
     expect(pairs(strokes[0]!)).toEqual([[5, 0], [5, 20]])
+  })
+})
+
+describe('berangkat dari tempat yang dipilih', () => {
+  const placeAt = (x: number, y: number): StartPlace => ({ name: 'Monas', pos: toLatLon({ x, y }) })
+  /** Pembulatan bolak-balik ke koordinat bumi jauh lebih kecil dari satu satuan. */
+  const isAt = (point: Point, x: number, y: number) => expect(Math.hypot(point.x - x, point.y - y)).toBeLessThan(0.01)
+
+  it('gambar tertutup digeser sependek mungkin, lalu mulai dan pulang di tempat itu', () => {
+    const place = placeAt(130, 50)
+    const { strokes, isLoop, name, start } = pin(SQUARE, place, 40)
+    expect({ isLoop, name, start }).toEqual({ isLoop: true, name: 'Kotak', start: place })
+    expect(boxOf(strokes).left).toBeCloseTo(30)
+    expect(boxOf(strokes).top).toBeCloseTo(0)
+    isAt(strokes[0]![0]!, 130, 50)
+    isAt(strokes[0]!.at(-1)!, 130, 50)
+    expect(pairs(strokes[0]!)).toEqual([[130, 50], [130, 100], [30, 100], [30, 0], [130, 0], [130, 50]])
+  })
+
+  it('gambar terbuka digeser utuh sampai ujungnya di tempat itu', () => {
+    const { strokes } = pin(drawing(line([0, 0], [100, 0]), line([100, 50], [0, 50])), placeAt(-20, 10), 30)
+    expect(strokes.map(pairs)).toEqual([[[-20, 10], [80, 10]], [[80, 60], [-20, 60]]])
+  })
+
+  it('arahnya dibalik kalau yang ada di tempat itu ujung akhirnya', () => {
+    const { strokes } = pin(drawing(line([0, 0], [100, 0]), line([100, 50], [200, 50])), placeAt(200, 50), 5)
+    expect(strokes.map(pairs)).toEqual([[[200, 50], [100, 50]], [[100, 0], [0, 0]]])
+  })
+
+  it('tulisan yang ditaruh tidak pernah dibaca terbalik', () => {
+    const text = { ...drawing(line([0, 0], [100, 0])), name: 'HALO' }
+    expect(pin(text, placeAt(120, 0), Infinity).strokes.map(pairs)).toEqual([[[120, 0], [220, 0]]])
+  })
+
+  it('tidak terpasang kalau terlalu jauh, dan yang tadinya terpasang dilepas', () => {
+    const place = placeAt(130, 50)
+    const loose = pin(SQUARE, place, 20)
+    expect(loose.start).toBeUndefined()
+    expect(loose.strokes).toBe(SQUARE.strokes)
+    const moved = transform(pin(SQUARE, place, 40), { pivot: { x: 0, y: 0 }, dx: 300, dy: 0, angle: 0, scale: 1 })
+    expect(pin(moved, place, 1).start).toBeUndefined()
+    expect(unpin(pin(SQUARE, place, 40)).start).toBeUndefined()
+    expect(unpin(SQUARE)).toBe(SQUARE)
+  })
+
+  it('bisa dipasang lewat titik di jalan, bukan tepat di tempatnya', () => {
+    const place = placeAt(130, 50)
+    const { strokes, start } = pin(SQUARE, place, 1, { x: 100, y: 30 })
+    expect(start).toBe(place)
+    isAt(strokes[0]![0]!, 100, 30)
+    expect(boxOf(strokes)).toEqual(boxOf(SQUARE.strokes))
+  })
+
+  it('gambar kosong tetap kosong', () => {
+    expect(pin(NO_DRAWING, placeAt(0, 0), Infinity)).toBe(NO_DRAWING)
+  })
+
+  it('goresan yang terpisah ditambahkan di ujung, supaya tempat mulainya tidak berubah', () => {
+    const pinned = pin(drawing(line([0, 0], [100, 0])), placeAt(0, 0), 1)
+    const separate = line([-20, 30], [-60, 30])
+    expect(addStroke(unpin(pinned), separate, 5).strokes.map(pairs)[0]).toEqual([[100, 0], [0, 0]])
+    expect(addStroke(pinned, separate, 5).strokes.map(pairs)).toEqual([[[0, 0], [100, 0]], [[-20, 30], [-60, 30]]])
+  })
+
+  describe('goresan jari', () => {
+    const isNear = ({ x, y }: Point) => Math.hypot(x, y) <= 20
+    const tie = (...points: [number, number][]) => pairs(tieEnds(line(...points), { x: 0, y: 0 }, isNear))
+
+    it('yang mulai di sekitar tempatnya berangkat tepat dari sana', () => {
+      expect(tie([10, 5], [15, 5], [40, 5], [80, 5])).toEqual([[0, 0], [40, 5], [80, 5]])
+    })
+
+    it('yang kembali ke sekitar tempatnya juga berakhir tepat di sana', () => {
+      expect(tie([10, 5], [40, 5], [80, 60], [40, 40], [12, 12], [9, 9])).toEqual([[0, 0], [40, 5], [80, 60], [40, 40], [0, 0]])
+    })
+
+    it('yang hanya lewat tidak ditarik ke sana', () => {
+      expect(tie([-60, 5], [0, 5], [60, 5])).toEqual([[-60, 5], [0, 5], [60, 5]])
+    })
+
+    it('yang belum keluar dari sekitar tempatnya masih berupa satu titik', () => {
+      expect(tie([1, 1], [5, 5], [9, 9])).toEqual([[0, 0]])
+    })
   })
 })

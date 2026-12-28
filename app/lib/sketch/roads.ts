@@ -93,7 +93,8 @@ export function reluctance({ tags }: Road, mode: Mode): number {
 
 const BY_FOOT: Record<string, number> = { trunk: 1.3, primary: 1.1, secondary: 1, tertiary: 1, minor: 1, service: 1.1, track: 1.1 }
 const BY_BIKE: Record<string, number> = { trunk: 1.5, primary: 1.2, secondary: 1.05, tertiary: 1, minor: 1, service: 1.15, track: 1.3 }
-const BY_ENGINE: Record<string, number> = { motorway: 1.2, trunk: 1, primary: 1, secondary: 1, tertiary: 1, minor: 1.05, service: 1.3, track: 1.8 }
+export const MOTORWAY_RELUCTANCE = 1.2
+const BY_ENGINE: Record<string, number> = { motorway: MOTORWAY_RELUCTANCE, trunk: 1, primary: 1, secondary: 1, tertiary: 1, minor: 1.05, service: 1.3, track: 1.8 }
 
 /** 1 kalau hanya boleh searah garisnya, -1 kalau sebaliknya, 0 kalau dua arah. Pejalan kaki bebas. */
 export function oneWay({ tags }: Road, mode: Mode): -1 | 0 | 1 {

@@ -6,17 +6,20 @@ import type { Tool } from '~/lib/sketch/tools'
 import type { LatLon } from '~/lib/types'
 import { mdiAutoFix, mdiChevronLeft, mdiChevronRight, mdiCrosshairsGps, mdiCursorMove, mdiFormatText, mdiHeartOutline, mdiPencil, mdiRefresh } from '@mdi/js'
 import { formatKm } from '~/lib/format'
+import { pin } from '~/lib/sketch/drawing'
 import { drawShape, drawText } from '~/lib/sketch/shapes'
 import { RECOGNIZABLE } from '~/lib/sketch/snap'
 import { MIN_ZOOM } from '~/lib/sketch/tools'
+import { startLabel } from '~/lib/stops'
 
 /** Alat gambar di bawah peta, dan di sampingnya pada layar lebar. */
-const props = defineProps<{ planner: Planner, board: Board, zoom: number, view: () => Box }>()
-defineEmits<{ goTo: [pos: LatLon] }>()
+const props = defineProps<{ planner: Planner, board: Board, zoom: number, view: () => Box, isVisible: (pos: LatLon) => boolean }>()
+const emit = defineEmits<{ locate: [pos: LatLon, accuracyM: number], placed: [] }>()
 const tool = defineModel<Tool>('tool', { required: true })
-const { answer, drawing, isEmpty, spots, isFinding, findProblem, replace, retry, findSpots, goToSpot } = props.board
+const { answer, drawing, start, isEmpty, spots, isFinding, findProblem, replace, retry, findSpots, goToSpot } = props.board
 
-// Bentuk siap pakai hanya digeser sedikit, supaya tetap di tempat yang dipilih user.
+// Bentuk siap pakai hanya digeser sedikit, supaya tetap di tempat yang dipilih user. Yang berangkat dari
+// patok A boleh lebih jauh, karena tempatnya sudah dipegang patoknya.
 const NEARBY = 0.2
 const AROUND = 0.45
 
@@ -35,8 +38,13 @@ function place(ready: Drawing) {
   picking.value = null
   tool.value = 'move'
   replace(ready)
-  void findSpots(NEARBY, true)
+  emit('placed')
+  void findSpots(ready.start ? AROUND : NEARBY, true)
 }
+/** Bentuknya berangkat dari patok A, kecuali kalau user sudah menggeser petanya ke tempat lain. */
+const placeNew = (ready: Drawing) =>
+  place(start.value && props.isVisible(start.value.pos) ? pin(ready, start.value, Infinity) : ready)
+const moveToStart = () => place(pin(drawing.value, start.value!, Infinity))
 
 const snap = computed(() => answer.value?.ok ? answer.value : null)
 const isRecognizable = computed(() => snap.value !== null && snap.value.similarity >= RECOGNIZABLE)
@@ -58,6 +66,7 @@ const message = computed(() => {
 })
 
 /** Satu garis bisa diperbaiki sebagian dengan menggambar di atasnya. */
+const isElsewhere = computed(() => start.value !== null && !drawing.value.start)
 const canRedraw = computed(() => tool.value === 'pencil' && !isFar.value && isRecognizable.value && !findProblem.value && drawing.value.strokes.length === 1)
 
 /** Kalau unduhannya gagal, tombol pencariannya jadi tombol untuk mencoba lagi yang gagal itu. */
@@ -76,10 +85,10 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
       <p v-if="location === 'failed'" role="alert" class="mt-2 leading-normal">
         Lokasi Anda tidak terbaca. Izinkan akses lokasi di browser, atau cari nama tempatnya di atas.
       </p>
-      <p v-else class="mt-2 leading-normal">Cari nama tempatnya di atas, atau perbesar petanya sampai jalan-jalannya terlihat.</p>
+      <p v-else class="mt-2 leading-normal">Cari tempat mulainya di atas, atau perbesar petanya sampai jalan-jalannya terlihat.</p>
     </div>
     <div class="px-4 pb-[calc(1rem+var(--badge-room))] lg:px-6 lg:pb-6">
-      <button type="button" class="btn-main w-full" @click="find(pos => $emit('goTo', pos))">
+      <button type="button" class="btn-main w-full" @click="find((pos, accuracyM) => emit('locate', pos, accuracyM))">
         <SvgIcon :path="mdiCrosshairsGps" />
         {{ location === 'waiting' ? 'Mencari lokasi' : 'Ke lokasi saya' }}
       </button>
@@ -89,7 +98,14 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
   <section v-else class="flex flex-col gap-3 px-4 pt-3 pb-[calc(1rem+var(--badge-room))] lg:gap-6 lg:p-6">
     <!-- Tinggi baris ini tetap di HP. Kalau petanya berubah ukuran, cubitan yang sedang berjalan akan batal. -->
     <div v-if="isEmpty" class="min-h-15">
-      <template v-if="tool === 'pencil'">
+      <template v-if="start">
+        <h1 tabindex="-1" data-view-heading class="truncate text-lg leading-tight lg:text-[1.7rem] lg:whitespace-normal">Mulai dari {{ startLabel(start) }}</h1>
+        <p class="mt-0.5 text-sm leading-tight lg:mt-3 lg:text-base lg:leading-snug">
+          Gambar dari patok A, atau pilih Bentuk.
+          <span class="not-pointer-coarse:hidden max-[21.5rem]:hidden">Dua jari untuk menggeser peta.</span>
+        </p>
+      </template>
+      <template v-else-if="tool === 'pencil'">
         <h1 tabindex="-1" data-view-heading class="text-lg leading-tight lg:text-[1.7rem]">
           <span class="not-pointer-coarse:hidden">Gambar pakai satu jari</span>
           <span class="pointer-coarse:hidden">Tahan dan tarik untuk menggambar</span>
@@ -118,7 +134,9 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
           </p>
           <div class="min-w-0 flex-1 leading-tight lg:pb-3">
             <p role="status" class="font-semibold lg:text-xl">{{ message }}</p>
-            <p v-if="canRedraw" class="mt-0.5 text-sm leading-tight max-[21.5rem]:hidden lg:mt-2 lg:text-base">Timpa garisnya untuk memperbaiki</p>
+            <button v-if="isElsewhere" type="button" class="-my-1.5 py-1.5 text-left text-sm leading-tight underline underline-offset-2 lg:text-base" @click="moveToStart">Pindah ke patok A</button>
+            <p v-else-if="canRedraw" class="mt-0.5 text-sm leading-tight max-[21.5rem]:hidden lg:mt-2 lg:text-base">Timpa garisnya untuk memperbaiki</p>
+            <p v-else-if="start" class="mt-0.5 line-clamp-2 text-sm leading-tight lg:mt-2 lg:text-base">Mulai dari {{ startLabel(start) }}</p>
           </div>
         </div>
         <div v-if="spotCount > 1" class="flex shrink-0 items-center border-2 border-ink bg-white lg:justify-between">
@@ -150,7 +168,7 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
     </div>
     <button type="button" class="btn-main w-full disabled:btn-idle" :disabled="!snap" @click="planner.finishDrawing(drawing)">Jadikan rute</button>
 
-    <ShapeDialog v-if="picking === 'shape'" @pick="shape => place(drawShape(shape, view()))" @close="picking = null" />
-    <TextDialog v-if="picking === 'text'" @write="text => place(drawText(text, view()))" @close="picking = null" />
+    <ShapeDialog v-if="picking === 'shape'" @pick="shape => placeNew(drawShape(shape, view()))" @close="picking = null" />
+    <TextDialog v-if="picking === 'text'" @write="text => placeNew(drawText(text, view()))" @close="picking = null" />
   </section>
 </template>

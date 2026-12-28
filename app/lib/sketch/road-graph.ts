@@ -1,7 +1,7 @@
 import type { Mode } from '../types'
 import type { Road } from './roads'
 import { TILE_UNITS } from './plane'
-import { levelOf, oneWay, reluctance } from './roads'
+import { levelOf, MOTORWAY_RELUCTANCE, oneWay, reluctance } from './roads'
 
 /** Panjang satu potongan jalan, dalam satuan bidang. Sekitar 20 meter. */
 const PIECE = 34
@@ -89,6 +89,11 @@ export class RoadGraph {
   /** Panjang seluruh jalan yang tersambung dengan simpul ini. Yang pendek biasanya jalan dalam kompleks. */
   reach(node: number) {
     return this.groupLength[this.rootOf(node)]!
+  }
+
+  /** Jenis jalannya tidak disimpan, tapi untuk kendaraan hanya jalan tol yang keengganannya sebesar ini. */
+  isMotorway(arc: number) {
+    return (this.mode === 'mobil' || this.mode === 'motor') && Math.abs(this.cost[arc]! / this.length[arc]! - MOTORWAY_RELUCTANCE) < 1e-6
   }
 
   private rootOf(node: number) {

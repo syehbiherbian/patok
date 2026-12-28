@@ -1,4 +1,12 @@
+import type { LatLon } from '../types'
 import type { Point } from './plane'
+import { toPlane } from './plane'
+
+/** Tempat yang dipilih user untuk berangkat. */
+export interface StartPlace {
+  name: string
+  pos: LatLon
+}
 
 /** Gambar user: satu atau beberapa goresan yang ditelusuri rute secara berurutan. */
 export interface Drawing {
@@ -7,6 +15,8 @@ export interface Drawing {
   isLoop: boolean
   /** Misalnya "Hati". Kosong untuk gambar tangan. */
   name: string
+  /** Tempat berangkatnya, kalau gambarnya terpasang di sana. Rutenya mulai dari jalan terdekat di situ. */
+  start?: StartPlace
 }
 
 export interface Box {
@@ -23,7 +33,8 @@ const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 /**
  * Menambahkan goresan, atau memperbaiki garis yang ada kalau goresannya menindih sebagian. Arah dan
  * urutannya dipilih supaya sambungan ke gambar yang sudah ada sependek mungkin, karena sambungan itu
- * ikut jadi rute. Ujung yang lebih dekat dari `reach` langsung menyatu.
+ * ikut jadi rute. Ujung yang lebih dekat dari `reach` langsung menyatu. Hasilnya belum terpasang di
+ * tempat mulai, karena titik pertamanya bisa berganti.
  */
 export function addStroke(drawing: Drawing, stroke: Point[], reach: number): Drawing {
   const { strokes } = drawing
@@ -33,26 +44,30 @@ export function addStroke(drawing: Drawing, stroke: Point[], reach: number): Dra
   const isContinuing = !drawing.isLoop && first && last && [first, last].some(end => gap(end, stroke[0]!) <= reach)
   if (strokes.length === 1 && !isContinuing) {
     const fixed = redraw(strokes[0]!, drawing.isLoop, stroke, reach)
-    if (fixed) return { ...drawing, strokes: [fixed] }
+    if (fixed) return { ...unpin(drawing), strokes: [fixed] }
   }
-  const joined = first && last ? join(strokes, stroke, first, last, reach) : [stroke]
-  return { strokes: joined, isLoop: joined.length === 1 && isClosed(joined[0]!), name: '' }
+  const joined = first && last ? join(drawing, stroke, first, last, reach) : [stroke]
+  return { strokes: joined, isLoop: false, name: '' }
 }
 
-function join(strokes: Point[][], stroke: Point[], first: Point, last: Point, reach: number): Point[][] {
+function join({ strokes, start }: Drawing, stroke: Point[], first: Point, last: Point, reach: number): Point[][] {
   const reversed = stroke.toReversed()
-  const flipped = strokes.toReversed().map(old => old.toReversed())
+  const flipped = backwards(strokes)
   const options = [
     { before: strokes, end: last, after: stroke },
     { before: strokes, end: last, after: reversed },
     { before: flipped, end: first, after: stroke },
     { before: flipped, end: first, after: reversed },
   ]
-  const { before, end, after } = options.reduce((best, option) =>
-    gap(option.end, option.after[0]!) < gap(best.end, best.after[0]!) ? option : best)
+  const { before, end, after } = options
+    // Tempat berangkat yang dipilih user hanya dilepas kalau goresannya memang meneruskan garis dari sana.
+    .filter((option, i) => i < 2 || !start || gap(option.end, option.after[0]!) <= reach)
+    .reduce((best, option) => gap(option.end, option.after[0]!) < gap(best.end, best.after[0]!) ? option : best)
   if (gap(end, after[0]!) > reach) return [...before, after]
   return [...before.slice(0, -1), [...before.at(-1)!, ...after.slice(1)]]
 }
+
+const backwards = (strokes: Point[][]) => strokes.toReversed().map(stroke => stroke.toReversed())
 
 /**
  * Goresan yang mulai dan berakhir di garis yang sudah ada mengganti bagian garis di antaranya. null kalau
@@ -112,14 +127,49 @@ function cut(line: Point[], from: number, to: number): Point[] {
 const averageGap = (points: Point[], line: Point[]) =>
   line.length < 2 ? Infinity : points.reduce((sum, point) => sum + nearestOn(line, point).gap, 0) / points.length
 
-const isClosed = (stroke: Point[]) => stroke.length > 3 && gap(stroke[0]!, stroke.at(-1)!) === 0
-
 /** Menutup gambar yang ujungnya sudah dekat dengan awalnya. Coretan yang masih pendek dibiarkan. */
 export function closeLoop(drawing: Drawing, reach: number): Drawing {
   const [stroke, ...others] = drawing.strokes
   if (!stroke || others.length > 0 || drawing.isLoop) return drawing
   if (gap(stroke[0]!, stroke.at(-1)!) > reach || strokesLength([stroke]) < reach * 6) return drawing
-  return { ...drawing, strokes: [[...stroke, stroke[0]!]], isLoop: true }
+  return { ...drawing, strokes: [closed(stroke)], isLoop: true }
+}
+
+/**
+ * Memasang gambarnya di tempat mulai: digeser sependek mungkin sampai titik pertamanya tepat di sana.
+ * Garis tertutup bisa mulai dari bagian mana pun. Kalau lebih jauh dari `reach`, gambarnya dibiarkan dan
+ * tidak lagi terpasang. `point` diisi kalau rutenya berangkat dari jalan di dekat tempat itu.
+ */
+export function pin(drawing: Drawing, place: StartPlace, reach: number, point = toPlane(place.pos)): Drawing {
+  if (drawing.strokes.length === 0) return drawing
+  const strokes = startingNear(drawing, point)
+  const first = strokes[0]![0]!
+  if (gap(first, point) > reach) return unpin(drawing)
+  const [dx, dy] = [point.x - first.x, point.y - first.y]
+  return { ...drawing, strokes: strokes.map(stroke => stroke.map(({ x, y }) => ({ x: x + dx, y: y + dy }))), start: place }
+}
+
+export const unpin = (drawing: Drawing): Drawing => drawing.start ? { ...drawing, start: undefined } : drawing
+
+/** Goresan yang sama, tapi ditelusuri mulai dari sedekat mungkin dengan titik ini. */
+function startingNear({ strokes, isLoop, name }: Drawing, point: Point): Point[][] {
+  if (isLoop) {
+    const line = strokes[0]!
+    const { at } = nearestOn(line, point)
+    const turned = [...cut(line, at, strokesLength([line])), ...cut(line, 0, at).slice(1)]
+    return [[...turned.slice(0, -1), turned[0]!]]
+  }
+  // Tulisan selalu dibaca dari huruf pertamanya.
+  const isEndCloser = name === '' && gap(strokes.at(-1)!.at(-1)!, point) < gap(strokes[0]![0]!, point)
+  return isEndCloser ? backwards(strokes) : strokes
+}
+
+/** Goresan yang mulai atau berakhir di sekitar tempat mulai disambungkan tepat ke sana. */
+export function tieEnds(points: Point[], anchor: Point, isNear: (point: Point) => boolean): Point[] {
+  const from = points.findIndex(point => !isNear(point))
+  const to = points.findLastIndex(point => !isNear(point))
+  if (from < 0) return [anchor]
+  return [...(from > 0 ? [anchor] : []), ...points.slice(from, to + 1), ...(to < points.length - 1 ? [anchor] : [])]
 }
 
 /** Membuang titik yang tidak mengubah bentuk lebih dari `tolerance` (Ramer-Douglas-Peucker). */

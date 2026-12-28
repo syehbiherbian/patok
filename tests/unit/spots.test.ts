@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Drawing, Move } from '~/lib/sketch/drawing'
 import type { Point } from '~/lib/sketch/plane'
 import type { Road } from '~/lib/sketch/roads'
-import { boxOf, NO_MOVE, transform } from '~/lib/sketch/drawing'
+import { boxOf, NO_MOVE, transform, transformPoint } from '~/lib/sketch/drawing'
 import { TILE_UNITS } from '~/lib/sketch/plane'
 import { RoadGraph } from '~/lib/sketch/road-graph'
 import { similarity } from '~/lib/sketch/similarity'
@@ -74,6 +74,54 @@ describe('mencari posisi yang pas', () => {
   })
 })
 
+describe('mencari posisi yang melewati tempat mulai', () => {
+  /** Jarak terdekat dari titik ini ke garis gambarnya di posisi itu. */
+  const gapTo = (move: Move, { x, y }: Point) => Math.min(...transform(DRAWING, move).strokes[0]!.slice(1).map((b, i) => {
+    const a = transform(DRAWING, move).strokes[0]![i]!
+    const share = Math.min(1, Math.max(0, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2)))
+    return Math.hypot(a.x + (b.x - a.x) * share - x, a.y + (b.y - a.y) * share - y)
+  }))
+  const RING = { x: X + 260, y: Y - 180 }
+  const onRing = { x: RING.x - SIZE / 2, y: RING.y + 90 }
+
+  it('garis tertutup boleh melewatinya di bagian mana pun', () => {
+    const options = ringAt(square(RING.x, RING.y, SIZE)).through(DRAWING, [onRing], 900, 6)
+    expect(options.length).toBeGreaterThan(3)
+    const { move } = options[0]!
+    expect(move.angle).toBeCloseTo(0)
+    expect(move.scale).toBe(1)
+    expect(Math.hypot(move.dx - 260, move.dy + 180)).toBeLessThan(40)
+    for (const option of options) expect(gapTo(option.move, onRing)).toBeLessThan(2)
+  })
+
+  it('garis terbuka selalu mulai dari sana, jadi hanya diputar dan diubah ukurannya', () => {
+    const start = { x: 700, y: 1900 }
+    const along = (length: number) => ({ x: start.x + Math.cos(-10 * DEGREE) * length, y: start.y + Math.sin(-10 * DEGREE) * length })
+    const graph = new RoadGraph('jalan')
+    graph.addTile(0, 0, [{ tags: { class: 'minor' }, points: [start.x, start.y, along(2000).x, along(2000).y] }])
+    const line: Drawing = { strokes: [[{ x: 1000, y: 1500 }, { x: 2000, y: 1500 }]], isLoop: false, name: '' }
+    const options = new RoadField(graph, { left: 0, top: 0, right: 3000, bottom: 3000 }, SIZE).through(line, [start], 900, 5)
+    expect(options[0]!.move.angle).toBeCloseTo(-10 * DEGREE)
+    for (const { move } of options) {
+      const first = transformPoint(line.strokes[0]![0]!, move)
+      expect(Math.hypot(first.x - start.x, first.y - start.y)).toBeLessThan(1)
+    }
+  })
+
+  it('memilih tempat berangkat yang paling cocok dengan bentuknya', () => {
+    const elsewhere = { x: RING.x - SIZE / 2 - 90, y: RING.y + 90 }
+    const [best] = ringAt(square(RING.x, RING.y, SIZE)).through(DRAWING, [elsewhere, onRing], 900, 1)
+    expect(gapTo(best!.move, onRing)).toBeLessThan(2)
+    expect(best!.start).toEqual(onRing)
+  })
+
+  it('tidak lebih jauh dari batasnya, dan kosong kalau semuanya di luar batas', () => {
+    const field = ringAt(square(RING.x, RING.y, SIZE))
+    for (const { move } of field.through(DRAWING, [onRing], 350, 9)) expect(Math.hypot(move.dx, move.dy)).toBeLessThanOrEqual(350)
+    expect(field.through(DRAWING, [{ x: 2900, y: 2900 }], 200, 5)).toEqual([])
+  })
+})
+
 describe('daerah pencarian', () => {
   const boxOfSize = (size: number) => ({ left: 10_000, top: 20_000, right: 10_000 + size, bottom: 20_000 + size / 2 })
 
@@ -101,12 +149,12 @@ describe('daerah pencarian', () => {
 })
 
 describe('mencoba posisi satu per satu', () => {
-  const moves = Array.from({ length: 9 }, (_, i): Move => ({ ...NO_MOVE, pivot: { x: 0, y: 0 }, dx: i }))
+  const moves = Array.from({ length: 9 }, (_, i): { move: Move } => ({ move: { ...NO_MOVE, pivot: { x: 0, y: 0 }, dx: i } }))
   const snapOf = (similarity: number) => ({ line: new Float64Array(), lengthM: 1000, similarity })
   const never = () => false
 
   it('menawarkan lima yang paling mirip, dan melewati yang tidak ada jalannya', async () => {
-    const spots = await fitMoves(moves, ({ dx }) => dx === 4 ? null : snapOf([0.5, 0.9, 0.6, 0.7, 1, 0.4, 0.8, 0.3, 0.65][dx]!), never)
+    const spots = await fitMoves(moves, ({ move: { dx } }) => dx === 4 ? null : snapOf([0.5, 0.9, 0.6, 0.7, 1, 0.4, 0.8, 0.3, 0.65][dx]!), never)
     expect(spots!.map(({ move }) => move.dx)).toEqual([1, 6, 3, 8, 2])
     expect(spots![0]!.snap.similarity).toBe(0.9)
   })
@@ -124,7 +172,7 @@ describe('mencoba posisi satu per satu', () => {
   it('di HP yang lambat berhenti dengan yang sudah ada, tapi tidak pernah dengan tangan kosong', async () => {
     const slow = async (fits: (dx: number) => boolean) => {
       let seconds = 0
-      const spots = await fitMoves(moves, ({ dx }) => {
+      const spots = await fitMoves(moves, ({ move: { dx } }) => {
         seconds += 2.5
         return fits(dx) ? snapOf(0.8) : null
       }, never, () => seconds * 1000)

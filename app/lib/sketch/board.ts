@@ -1,9 +1,9 @@
 import type { Ref } from 'vue'
 import type { LatLon, Mode } from '../types'
 import type { SnapAnswer, SnapAsk, Spot, SpotsAnswer, SpotsAsk } from './client'
-import type { Drawing, Move } from './drawing'
+import type { Drawing, Move, StartPlace } from './drawing'
 import { computed, shallowRef, watch } from 'vue'
-import { NO_DRAWING, NO_MOVE, transform } from './drawing'
+import { NO_DRAWING, NO_MOVE, pin, transform, unpin } from './drawing'
 import { toLatLon } from './plane'
 
 export interface BoardIo {
@@ -25,6 +25,8 @@ export function createBoard(mode: Readonly<Ref<Mode | null>>, io: BoardIo) {
   const future = shallowRef<Drawing[]>([])
   const answer = shallowRef<SnapAnswer | null>(null)
   const isSnapping = shallowRef(false)
+  /** Tempat mulai yang dipilih user. Gambar yang terpasang selalu terpasang di sini, bukan di tempat lain. */
+  const start = shallowRef<StartPlace | null>(null)
 
   /** Posisi-posisi yang ditemukan untuk gambar `from`. Hilang begitu gambarnya diubah sendiri. */
   const spots = shallowRef<{ from: Drawing, list: Spot[], index: number } | null>(null)
@@ -74,6 +76,18 @@ export function createBoard(mode: Readonly<Ref<Mode | null>>, io: BoardIo) {
     void follow(false)
   })
 
+  /** Memilih tempat mulai yang lain. Gambarnya dibiarkan, dan yang terpasang di tempat lama dilepas. */
+  function setStart(place: StartPlace | null) {
+    const { value: old } = start
+    if (place && old && place.pos.lat === old.pos.lat && place.pos.lon === old.pos.lon) return
+    start.value = place
+    past.value = past.value.map(unpin)
+    future.value = future.value.map(unpin)
+    if (!drawing.value.start) return
+    drawing.value = unpin(drawing.value)
+    void follow(false)
+  }
+
   /** Gambar yang masih berubah selama jari bergerak. Belum masuk riwayat sampai `keep`. */
   function show(changed: Drawing) {
     before ??= drawing.value
@@ -83,10 +97,10 @@ export function createBoard(mode: Readonly<Ref<Mode | null>>, io: BoardIo) {
 
   /** Jarinya diangkat, jadi gambarnya sekarang satu langkah di riwayat. */
   function keep() {
-    const start = before
+    const original = before
     before = null
-    if (start === null || start === drawing.value) return
-    past.value = [...past.value, start]
+    if (original === null || original === drawing.value) return
+    past.value = [...past.value, original]
     future.value = []
     void follow(false)
   }
@@ -146,12 +160,13 @@ export function createBoard(mode: Readonly<Ref<Mode | null>>, io: BoardIo) {
     await fly(current.list[current.index]!.move, current.list[index]!)
   }
 
-  async function fly(start: Move, { move, snap }: Spot) {
+  async function fly(origin: Move, spot: Spot) {
+    const { move, snap } = spot
     const target = spots.value
     if (!target) return
     answer.value = { ok: true, ...snap }
     isFlying.value = true
-    const mix = (key: 'dx' | 'dy' | 'angle' | 'scale', share: number) => start[key] + (move[key] - start[key]) * share
+    const mix = (key: 'dx' | 'dy' | 'angle' | 'scale', share: number) => origin[key] + (move[key] - origin[key]) * share
     await io.animate((share) => {
       if (spots.value !== target) return
       drawing.value = transform(target.from, { pivot: move.pivot, dx: mix('dx', share), dy: mix('dy', share), angle: mix('angle', share), scale: mix('scale', share) })
@@ -159,7 +174,13 @@ export function createBoard(mode: Readonly<Ref<Mode | null>>, io: BoardIo) {
     // Kalau sudah ada tujuan baru, penerbangan itu yang menyelesaikannya.
     if (spots.value && spots.value !== target) return
     isFlying.value = false
-    if (spots.value) drawing.value = transform(target.from, move)
+    if (spots.value) drawing.value = land(target.from, spot)
+  }
+
+  /** Garis tertutup bisa melewati tempat mulainya di bagian lain dari yang semula. */
+  function land(from: Drawing, { move, start: street }: Spot) {
+    const moved = transform(from, move)
+    return from.start && street ? pin(moved, from.start, Infinity, street) : moved
   }
 
   /** Mencocokkan gambar yang sama sekali lagi, misalnya setelah koneksinya kembali. */
@@ -171,6 +192,8 @@ export function createBoard(mode: Readonly<Ref<Mode | null>>, io: BoardIo) {
   return {
     drawing,
     isEmpty,
+    start,
+    setStart,
     answer,
     route,
     isSnapping,

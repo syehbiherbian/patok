@@ -1,7 +1,7 @@
 import type { Mode } from '../types'
 import type { Ask, SnapAnswer, SnapAsk, SpotsAnswer, SpotsAsk } from './client'
-import { boxOf, centerOf, NO_MOVE, transform } from './drawing'
-import { metersPerUnit } from './plane'
+import { boxOf, centerOf, NO_MOVE, pin, transform } from './drawing'
+import { metersPerUnit, toPlane } from './plane'
 import { Snapper } from './snap'
 import { fitMoves, RoadField, searchArea } from './spots'
 import { createTileStore, tilesAround } from './tiles'
@@ -52,10 +52,17 @@ async function findSpots({ mode, drawing, reach }: SpotsAsk): Promise<SpotsAnswe
   if (!search) return { ok: false, reason: 'too-big' }
   const snapper = await prepare(mode, search.tiles)
   if (!snapper) return { ok: false, reason: 'offline' }
-  const options = new RoadField(snapper.graph, search.area, search.size).best(drawing, search.reach, TRIES)
+  const field = new RoadField(snapper.graph, search.area, search.size)
+  const place = drawing.start
+  const options = place
+    ? field.through(drawing, snapper.startsNear(toPlane(place.pos)), search.reach, TRIES)
+    : field.best(drawing, search.reach, TRIES)
   // Posisi yang sekarang ikut dinilai, supaya tidak diganti dengan yang lebih buruk.
-  const moves = [{ ...NO_MOVE, pivot: centerOf(box) }, ...options.map(option => option.move)]
-  const spots = await fitMoves(moves, move => snapper.snap(transform(drawing, move)), () => run !== latest)
+  const here = { move: { ...NO_MOVE, pivot: centerOf(box) } }
+  const spots = await fitMoves([here, ...options], ({ move, start }) => {
+    const moved = transform(drawing, move)
+    return snapper.snap(place && start ? pin(moved, place, Infinity, start) : moved)
+  }, () => run !== latest)
   if (!spots) return { ok: false, reason: 'replaced' }
   return spots.length > 0 ? { ok: true, spots } : { ok: false, reason: 'no-roads' }
 }

@@ -5,19 +5,23 @@ import type { Drawing, Move } from '~/lib/sketch/drawing'
 import type { Point } from '~/lib/sketch/plane'
 import type { Tool } from '~/lib/sketch/tools'
 import { mdiResize } from '@mdi/js'
-import { addStroke, boxOf, centerOf, closeLoop, simplify, transform, transformPoint } from '~/lib/sketch/drawing'
+import { addStroke, boxOf, centerOf, closeLoop, pin, simplify, tieEnds, transform, transformPoint } from '~/lib/sketch/drawing'
 import { pixelsPerUnit, toPlane } from '~/lib/sketch/plane'
 import { MIN_ZOOM } from '~/lib/sketch/tools'
 
 /** Gambar user di atas peta, beserta pensil dan kotak untuk menggeser, memutar, dan membesarkannya. */
 const props = defineProps<{ map: MapLibreMap, board: Board, tool: Tool | null }>()
-const { drawing, show, keep, cancel } = props.board
+const { drawing, start: place, show, keep, cancel } = props.board
 
 // Semuanya dalam piksel layar.
 const JOIN = 26
 const MIN_STEP = 2.5
 const SMOOTHING = 1.1
 const FRAME_GAP = 14
+/** Patok A, dihitung dari ujung bawahnya: setengah lebarnya dan tingginya. */
+const POST = { side: 22, height: 56 }
+/** Lebih dekat dari ini ke porosnya, gerakan kecil di pegangan sudah memutar gambarnya terlalu jauh. */
+const MIN_LEVER = 64
 
 const host = props.map.getCanvasContainer()
 const layer = useTemplateRef<HTMLElement>('layer')
@@ -65,8 +69,9 @@ const placement = computed(() => {
 const canDraw = computed(() => props.tool === 'pencil' && view.value.scale >= pixelsPerUnit(MIN_ZOOM))
 const isDrawing = ref(false)
 const isClosing = ref(false)
-const start = computed(() => {
-  const first = drawing.value.strokes[0]?.[0]
+/** Titik tempat rutenya mulai. Selama belum ada gambarnya, titiknya di tempat yang dipilih user. */
+const dot = computed(() => {
+  const first = drawing.value.strokes[0]?.[0] ?? (place.value && toPlane(place.value.pos))
   return props.tool && first ? toScreen(first) : null
 })
 
@@ -131,11 +136,28 @@ function stopDrawing() {
 
 function finished(points: Point[]) {
   const reach = JOIN / view.value.scale
-  return closeLoop(addStroke(base, points, reach), reach)
+  if (!place.value) return closeLoop(addStroke(base, points, reach), reach)
+  const anchor = anchorOf(base)
+  const tied = tieEnds(points, anchor, point => isAtPost(point) || Math.hypot(point.x - anchor.x, point.y - anchor.y) <= reach)
+  return pin(closeLoop(addStroke(base, tied, reach), reach), place.value, EXACT, anchor)
+}
+
+// Tempat mulai. Rutenya bisa berangkat dari jalan di dekatnya, jadi titik pertama gambar yang sudah
+// terpasang tidak selalu tepat di patoknya.
+/** Selisih pembulatan, dalam satuan bidang. */
+const EXACT = 0.5
+const anchorOf = ({ start, strokes }: Drawing) => start ? strokes[0]![0]! : toPlane(place.value!.pos)
+
+function isAtPost(point: Point) {
+  const post = toScreen(toPlane(place.value!.pos))
+  const { x, y } = toScreen(point)
+  return Math.hypot(x - post.x, y - post.y) <= JOIN || (Math.abs(x - post.x) <= POST.side && y <= post.y && y >= post.y - POST.height)
 }
 
 // Kotak untuk mengatur. Ikut miring saat gambarnya diputar, dan kembali tegak kalau gambarnya berganti.
 const corners = shallowRef<Point[]>([])
+/** Sudut tempat pegangannya: kanan bawah, atau kiri atas kalau patok A ada di dekat kanan bawah. */
+const handleCorner = shallowRef<0 | 2>(2)
 let framed: Drawing | null = null
 watch([drawing, () => props.tool], () => {
   if (drawing.value === framed) return
@@ -146,7 +168,14 @@ watch([drawing, () => props.tool], () => {
   }
   const { left, top, right, bottom } = boxOf(drawing.value.strokes)
   corners.value = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]
+  placeHandle()
 }, { immediate: true })
+
+function placeHandle() {
+  const { x, y } = corners.value[2]!
+  const pivot = drawing.value.start && anchorOf(drawing.value)
+  handleCorner.value = pivot && Math.hypot(x - pivot.x, y - pivot.y) * view.value.scale < MIN_LEVER ? 0 : 2
+}
 
 /** Kotaknya di layar, sedikit di luar gambarnya. */
 const frame = computed(() => {
@@ -209,9 +238,23 @@ function moveFinger(event: PointerEvent) {
   if (!fingers.has(event.pointerId)) return
   fingers.set(event.pointerId, planeAt(event))
   const move = moveBetween(from, [...fingers.values()])
-  framed = transform(base, move)
-  corners.value = startCorners.map(corner => transformPoint(corner, move))
+  const moved = transform(base, move)
+  framed = attach(moved)
+  // Magnetnya hanya menggeser, jadi bingkainya cukup ikut digeser sejauh itu.
+  const [free, held] = [boxOf(moved.strokes), boxOf(framed.strokes)]
+  corners.value = startCorners.map((corner) => {
+    const { x, y } = transformPoint(corner, move)
+    return { x: x + held.left - free.left, y: y + held.top - free.top }
+  })
   show(framed)
+}
+
+/** Gambar yang digeser sampai ke dekat tempat mulainya menempel di sana seperti magnet. */
+function attach(moved: Drawing) {
+  if (!place.value) return moved
+  const held = pin(moved, place.value, JOIN / view.value.scale, anchorOf(base))
+  if (held.start && !drawing.value.start) navigator.vibrate?.(12)
+  return held
 }
 
 function moveBetween(before: Point[], now: Point[]): Move {
@@ -219,7 +262,7 @@ function moveBetween(before: Point[], now: Point[]): Move {
   const [p, q] = now as [Point, Point?]
   if (b && q) return turn({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, a, b, p, q)
   if (isTurning) {
-    const middle = centerOf(boxOf([startCorners]))
+    const middle = base.start ? anchorOf(base) : centerOf(boxOf([startCorners]))
     return turn(middle, middle, a, middle, p)
   }
   return { pivot: a, dx: p.x - a.x, dy: p.y - a.y, angle: 0, scale: 1 }
@@ -237,6 +280,7 @@ function dropFinger(event: PointerEvent) {
   if (!fingers.delete(event.pointerId)) return
   if (fingers.size > 0) return rebase()
   letGo()
+  placeHandle()
   keep()
 }
 
@@ -274,7 +318,7 @@ onBeforeUnmount(() => {
         <g :transform="placement" stroke-linecap="round" stroke-linejoin="round">
           <path v-for="(d, i) in lines" :key="i" :d vector-effect="non-scaling-stroke" class="sketch-line" :class="{ 'is-quiet': !isDrawing }" />
         </g>
-        <circle v-if="start" :cx="start.x" :cy="start.y" :r="isClosing ? 13 : 6" class="fill-sun stroke-ink transition-[r] duration-150" stroke-width="3" />
+        <circle v-if="dot" :cx="dot.x" :cy="dot.y" :r="isClosing ? 13 : 6" class="fill-sun stroke-ink transition-[r] duration-150" stroke-width="3" />
         <g v-if="frame" class="pointer-events-auto">
           <polygon
             :points="frame.map(({ x, y }) => `${x},${y}`).join(' ')"
@@ -287,7 +331,7 @@ onBeforeUnmount(() => {
             @touchstart.stop
           />
           <g
-            :transform="`translate(${frame[2]!.x} ${frame[2]!.y})`"
+            :transform="`translate(${frame[handleCorner]!.x} ${frame[handleCorner]!.y})`"
             data-sketch-handle
             class="cursor-nwse-resize"
             @pointerdown.prevent="grab($event, true)"
