@@ -2,6 +2,27 @@
 @import "@fontsource/archivo-black";
 @import "@fontsource-variable/space-grotesk";
 
+/* Huruf bawaan perangkat yang tampil sampai huruf aslinya selesai dimuat. Lebarnya disamakan dengan
+   huruf asli, supaya baris tidak patah ulang dan isi halaman tidak melompat. */
+@font-face {
+  font-family: "Space Grotesk Fallback";
+  src: local("Arial"), local("Roboto"), local("Roboto-Regular");
+  size-adjust: 110%;
+}
+
+@font-face {
+  font-family: "Archivo Black Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 115%;
+}
+
+/* Android tidak punya Arial. */
+@font-face {
+  font-family: "Archivo Black Fallback Android";
+  src: local("Roboto"), local("Roboto-Regular");
+  size-adjust: 124.5%;
+}
+
 @theme {
   --color-*: initial;
   --color-ink: #0a0a0a;
@@ -10,8 +31,8 @@
   --color-paper: #fbf5e6;
   --color-sun: #ffd84d;
 
-  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Archivo Black", "Arial Black", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Space Grotesk Variable", "Space Grotesk Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Archivo Black", "Archivo Black Fallback", "Archivo Black Fallback Android", ui-sans-serif, system-ui, sans-serif;
 
   --shadow-hard: 4px 4px 0 0 var(--color-ink);
 

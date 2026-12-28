@@ -1,14 +1,25 @@
 <script setup lang="ts">
+import bodyFont from '@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2?url'
 import displayFont from '@fontsource/archivo-black/files/archivo-black-latin-400-normal.woff2?url'
 import { MODE_COLOR, NO_MODE_COLOR } from '~/lib/modes'
+
+// Situs ini hanya punya satu halaman. Alamat lain tidak boleh membalas halaman awal, karena mesin
+// pencari akan menganggapnya isi ganda.
+if (useRequestURL().pathname !== '/') throw createError({ status: 404, statusText: 'Not Found' })
+
+useSiteMeta()
 
 const planner = usePlanner()
 const color = computed(() => planner.mode.value ? MODE_COLOR[planner.mode.value] : NO_MODE_COLOR)
 
-useHead({
-  meta: [{ name: 'theme-color', content: color }],
-  link: [{ rel: 'preload', as: 'font', type: 'font/woff2', href: displayFont, crossorigin: '' }],
-})
+useHead({ meta: [{ name: 'theme-color', content: color }] })
+
+// Cukup dari server. Di browser alamat hurufnya ditulis lengkap, jadi tautannya akan terpasang dua kali.
+if (import.meta.server) {
+  useHead({
+    link: [displayFont, bodyFont].map(href => ({ rel: 'preload', as: 'font', type: 'font/woff2', href, crossorigin: '' })),
+  })
+}
 
 // Dipasang langsung, bukan lewat useHead, supaya sudah berganti saat animasi memotret halamannya.
 watch(color, value => document.documentElement.style.setProperty('--mode', value))

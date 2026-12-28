@@ -1,5 +1,7 @@
 # Patok
 
+![Peta rute jalan kaki dari Monas ke Kota Tua, dengan tulisan Rute Google Maps jadi GPX](public/share.png)
+
 Mengubah link rute Google Maps jadi file GPX tanpa mengubah mode perjalanannya. Jalan kaki tetap jalan kaki, motor tetap motor.
 
 ## Menjalankan
@@ -32,6 +34,7 @@ Tiga aturan ini tidak boleh dilanggar, dan masing-masing dijaga oleh tes:
 | Menulis GPX | `app/lib/gpx/build.ts` |
 | Alur dari link sampai rute, termasuk tiga aturan di atas | `app/lib/planner.ts` |
 | Membuka short link | `server/api/resolve.post.ts` |
+| Judul, deskripsi, dan gambar untuk mesin pencari dan link yang dibagikan | `app/composables/useSiteMeta.ts` |
 
 Rancangan lengkap dan alasannya, termasuk yang belum teruji, ada di [docs/superpowers/specs](docs/superpowers/specs/2026-12-28-gmaps-to-gpx-design.md).
 
@@ -41,6 +44,7 @@ Salin `.env.example` ke `.env`. Untuk development, semuanya boleh dibiarkan.
 
 | Variabel | Isi |
 | -------- | --- |
+| `NUXT_PUBLIC_SITE_URL` | Alamat resmi situs, misalnya `https://patok.example`. Kalau kosong, dipakai alamat yang sedang dibuka |
 | `NUXT_PUBLIC_CONTACT_EMAIL` | Email pengelola, tampil di footer |
 | `NUXT_PUBLIC_ROUTING_CLIENT_ID` | Alamat situs, dikirim ke server rute sebagai `X-Client-Id` |
 | `NUXT_PUBLIC_ROUTING_URL` | Server Valhalla. Bawaannya server publik FOSSGIS |
@@ -56,6 +60,10 @@ npm run test:e2e    # alur di browser, sekitar satu menit
 - `npm test` memeriksa GPX terhadap skema resmi dengan `xmllint`. Alat ini sudah ada di macOS. Di Debian dan Ubuntu, pasang `libxml2-utils`.
 - `npm run test:e2e` memakai Google Chrome yang terpasang di komputer. Semua server luar diganti tiruan, jadi tes tidak membebani server publik.
 
+## Gambar saat link dibagikan
+
+`npm run images` menggambar ulang `public/share.png`, `public/apple-touch-icon.png`, dan `public/favicon.ico` dari peta, huruf, dan warna mode yang dipakai situs. Jalankan setelah salah satunya berubah. Perintah ini juga memakai Google Chrome yang terpasang.
+
 ## Batas server rute gratis
 
 Server publik FOSSGIS cukup untuk dipakai sendiri dan teman. Batasnya:
@@ -69,5 +77,7 @@ Di server Valhalla sendiri, batas-batas itu bisa diatur. Di situs ini cukup gant
 
 ## Sebelum dibuka untuk umum
 
-1. Isi `NUXT_PUBLIC_CONTACT_EMAIL`. Server FOSSGIS mewajibkan email pengelola yang mudah ditemukan.
-2. Isi `NUXT_PUBLIC_ROUTING_CLIENT_ID`, dan beri tahu pengelola Valhalla lewat [GitHub Discussions](https://github.com/valhalla/valhalla/discussions). Keduanya mereka minta dari situs yang dipakai umum.
+1. Isi `NUXT_PUBLIC_SITE_URL` dengan alamat HTTPS-nya, supaya mesin pencari dan aplikasi chat selalu memakai satu alamat yang sama.
+2. Isi `NUXT_PUBLIC_CONTACT_EMAIL`. Server FOSSGIS mewajibkan email pengelola yang mudah ditemukan.
+3. Isi `NUXT_PUBLIC_ROUTING_CLIENT_ID`, dan beri tahu pengelola Valhalla lewat [GitHub Discussions](https://github.com/valhalla/valhalla/discussions). Keduanya mereka minta dari situs yang dipakai umum.
+4. Setelah situsnya bisa dibuka, kirim link-nya ke diri sendiri di WhatsApp untuk melihat tampilannya, lalu daftarkan `sitemap.xml` di [Google Search Console](https://search.google.com/search-console).

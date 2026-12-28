@@ -1,9 +1,5 @@
 import tailwindcss from '@tailwindcss/vite'
 
-const title = 'Patok: link rute Google Maps jadi GPX'
-const description
-  = 'Ubah link rute Google Maps jadi file GPX tanpa mengubah mode perjalanannya. Jalan kaki tetap jalan kaki, motor tetap motor.'
-
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
   devtools: { enabled: false },
@@ -12,20 +8,20 @@ export default defineNuxtConfig({
   app: {
     head: {
       htmlAttrs: { lang: 'id' },
-      title,
-      meta: [
-        { name: 'description', content: description },
-        { property: 'og:title', content: title },
-        { property: 'og:description', content: description },
-        { property: 'og:locale', content: 'id_ID' },
+      // Judul, deskripsi, dan gambar untuk link yang dibagikan ada di app/composables/useSiteMeta.ts.
+      link: [
+        { rel: 'icon', sizes: '48x48', href: '/favicon.ico' },
+        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
       ],
-      link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     },
   },
   // Halaman awal jangan di-prerender. Nilai di bawah ini akan terkunci saat build, dan NUXT_PUBLIC_*
   // yang diisi saat server dijalankan akan diabaikan tanpa pesan apa pun.
   runtimeConfig: {
     public: {
+      // Alamat resmi situs, misalnya https://patok.example. Kosong berarti alamat yang sedang dibuka.
+      siteUrl: '',
       // Ganti lewat NUXT_PUBLIC_ROUTING_URL kalau pindah ke server Valhalla sendiri.
       routingUrl: 'https://valhalla1.openstreetmap.de',
       // Nama situs untuk header X-Client-Id, diminta pengelola Valhalla publik.

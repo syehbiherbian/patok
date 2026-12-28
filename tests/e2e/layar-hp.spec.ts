@@ -22,6 +22,40 @@ test('jarak, pilihan mode, dan tombol unduh terlihat tanpa menggulir', async ({ 
   await expectAboveBar(page.getByRole('group', { name: 'Mode perjalanan' }), page.getByRole('button', { name: 'Unduh GPX' }))
 })
 
+for (const width of [360, 375, 393, 412]) {
+  test(`isi halaman awal tidak melompat saat huruf dan gambarnya selesai dimuat, di layar selebar ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 })
+    await fakeServers(page)
+    let release = () => {}
+    const released = new Promise<void>(resolve => (release = resolve))
+    await page.route(/\.(woff2|svg)$/, async (route) => {
+      await released
+      await route.fallback()
+    })
+    await page.goto('/', { waitUntil: 'commit' })
+    await expect(page.getByRole('button', { name: 'Baca link' })).toBeEnabled()
+    const loadedFonts = () => page.evaluate(() => [...document.fonts].filter(font => font.status === 'loaded' && !font.family.includes('Fallback')).length)
+    expect(await loadedFonts()).toBe(0)
+    const example = page.getByRole('button', { name: /Coba rute contoh/ })
+    const before = await example.boundingBox()
+    release()
+    await expect.poll(loadedFonts).toBe(2)
+    await page.waitForFunction(() => document.fonts.status === 'loaded' && [...document.images].every(image => image.complete))
+    expect(await example.boundingBox()).toEqual(before)
+  })
+}
+
+test('kedua hurufnya diminta sejak awal, masing-masing sekali', async ({ page }) => {
+  await fakeServers(page)
+  const requested: string[] = []
+  page.on('request', request => request.resourceType() === 'font' && requested.push(request.url()))
+  await page.goto('/')
+  await page.evaluate(() => document.fonts.ready)
+  const preloaded = await page.locator('link[rel=preload][as=font]').evaluateAll(links => links.map(link => (link as HTMLLinkElement).href))
+  expect(preloaded).toHaveLength(2)
+  expect(requested.sort()).toEqual(preloaded.sort())
+})
+
 test('isi halaman rute tidak melompat saat petanya selesai dimuat', async ({ page }) => {
   await fakeServers(page)
   await page.goto('/')

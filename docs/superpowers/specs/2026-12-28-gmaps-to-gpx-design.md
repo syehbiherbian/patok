@@ -1,7 +1,7 @@
 # GMaps ke GPX: Design Spec
 
 Tanggal: 2026-12-28
-Status: disetujui. Fase 1 sampai 3 selesai, Fase 0 dan Fase 4 belum. Nama situs sementara: Patok.
+Status: disetujui. Fase 1 sampai 3 selesai, Fase 0 dan Fase 4 belum. Nama situs: Patok.
 
 ## Tujuan
 
@@ -123,6 +123,8 @@ Server hanya dibutuhkan untuk short link, karena Google tidak mengizinkan browse
 | `app/components/` | Halaman awal, modal pilihan mode, penanda titik, peta, panel rute |
 | `server/api/resolve.post.ts` | Membuka short link |
 | `shared/google-links.ts` | Mengenali link Google. Dipakai browser, dan dipakai server untuk membatasi alamat yang boleh dibuka |
+| `app/composables/useSiteMeta.ts` | Judul, deskripsi, dan gambar untuk mesin pencari dan link yang dibagikan |
+| `shared/site-origin.ts` | Alamat resmi situs. Dipakai tag di atas, `robots.txt`, dan `sitemap.xml` |
 
 ```ts
 type Mode = 'jalan' | 'sepeda' | 'motor' | 'mobil'
@@ -220,6 +222,14 @@ MapLibre GL dengan tile OpenFreeMap: gratis, tanpa API key, boleh komersial, tan
 - Tanpa `<time>`, karena ini rencana rute, bukan rekaman aktivitas. Di Garmin Connect filenya diimpor lewat menu Courses, bukan Import Data.
 - Nama file: `monas-ke-kota-tua-jalan.gpx`. Nama titik dipotong di koma pertama, maksimal 40 karakter. Titik tanpa nama memakai "titik-awal" dan "tujuan".
 
+### Mesin pencari dan link yang dibagikan
+
+- Judulnya `Google Maps ke GPX tanpa berubah jadi rute mobil | Patok`: yang dicari orang, lalu yang membedakan situs ini.
+- Semua tag sudah ada di HTML dari server, karena aplikasi chat tidak menjalankan JavaScript.
+- Gambar untuk link yang dibagikan ada di `public/share.png`, 1200 × 630, di bawah 300 kB supaya tampil di WhatsApp. Gambar ini dibuat `npm run images` dari peta contoh, huruf, dan warna mode yang sama dengan situsnya.
+- Alamat resmi diambil dari `NUXT_PUBLIC_SITE_URL`. Kalau kosong, dipakai alamat yang sedang dibuka. Parameter di belakang alamat tidak pernah ikut.
+- Situs hanya punya satu halaman, dan alamat lain dibalas 404. Kalau semua alamat membalas halaman awal, mesin pencari menganggapnya isi ganda.
+
 ### Privasi
 
 Situs tidak menyimpan link maupun rute. Titik rute dikirim ke server FOSSGIS, yang mencatat permintaan di log servernya. Ini ditulis singkat di footer.
@@ -247,6 +257,7 @@ Ciri khasnya adalah **warna mode**. Bilah atas, pilihan mode yang aktif, garis r
 - Garis rute berwarna mode dengan tepi hitam tebal.
 - Peta memakai warna datar: daratan krem, jalan putih bertepi cokelat muda, label seperlunya. Tepi jalan kecil lebih samar kalau dilihat dari jauh. Garis rute harus jadi elemen paling menonjol.
 - Pergantian halaman hanya memudar sekejap, dan tempat peta sudah tersedia sebelum petanya selesai dimuat, supaya isinya tidak melompat.
+- Selama hurufnya belum selesai dimuat, yang tampil huruf bawaan perangkat yang lebarnya sudah disamakan: Arial, atau Roboto di Android. Persentasenya di `main.css` dipilih dengan mengukur halaman awal di lebar layar 320 sampai 1920 px.
 - Target sentuh minimal 44 px, fokus keyboard terlihat, dan gerakan modal serta tombol mati saat `prefers-reduced-motion`.
 - Bahasa antarmuka: Indonesia.
 
@@ -263,8 +274,11 @@ Ciri khasnya adalah **warna mode**. Bilah atas, pilihan mode yang aktif, garis r
 
 **Fase 3. Edit rute. Selesai.** Geser garis untuk menambah titik (di HP: ketuk garis, lalu geser titiknya), hapus titik geser, urungkan, dan kembali ke rute asli dari link. Hasil unduhan selalu sama dengan garis yang terlihat di peta.
 
-**Fase 4. Rilis. Belum.** Deploy, email kontak di footer, header `X-Client-Id` ke Valhalla, dan pemberitahuan ke pengelola Valhalla sesuai permintaan mereka.
+**Fase 4. Rilis. Belum.** Deploy, alamat resmi di `NUXT_PUBLIC_SITE_URL`, email kontak di footer, header `X-Client-Id` ke Valhalla, dan pemberitahuan ke pengelola Valhalla sesuai permintaan mereka.
+Tampilan link di WhatsApp dan di hasil pencarian baru bisa dicek setelah situsnya punya alamat publik.
 Selesai kalau GPX berhasil diimpor ke aplikasi yang benar-benar dipakai pemilik project.
+
+**Ditunda atas permintaan pemilik project:** menggambar bentuk bebas di peta, lalu situs mencarikan jalan yang mengikutinya.
 
 **Nanti, kalau terbukti perlu:** server Valhalla sendiri, tombol Share langsung dari HP, pencarian nama tempat, dan opsi hindari tol untuk mobil.
 
@@ -287,7 +301,9 @@ Selesai kalau GPX berhasil diimpor ke aplikasi yang benar-benar dipakai pemilik 
 15. Tipe dan nama di GPX sesuai dengan mode rutenya, untuk keempat mode.
 16. Modal pilihan mode yang ditutup tanpa memilih tidak mengubah rute yang sedang tampil dan tidak menghitung apa pun.
 17. Di layar seukuran iPhone 15, jarak, pilihan mode, tombol unduh, dan petunjuk menandai titik terlihat tanpa menggulir.
-18. Isi halaman rute tidak melompat saat petanya selesai dimuat.
+18. Isi halaman rute tidak melompat saat petanya selesai dimuat, dan isi halaman awal tidak melompat saat huruf dan gambarnya selesai dimuat.
+19. Judul, deskripsi, alamat resmi, dan gambar untuk link yang dibagikan terbaca tanpa JavaScript, dengan alamat lengkap.
+20. Alamat yang tidak ada dibalas 404, bukan halaman awal.
 
 ## Batas server gratis
 
@@ -297,7 +313,7 @@ Itu cukup untuk dipakai sendiri dan teman. Kalau situs dibuka untuk umum secara 
 
 ## Di luar cakupan
 
-Akun, riwayat rute, navigasi belokan, transit, waktu tempuh, dan membuat rute dari nol tanpa link.
+Akun, riwayat rute, navigasi belokan, transit, dan waktu tempuh.
 
 ## Risiko
 

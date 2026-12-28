@@ -35,7 +35,7 @@ const EXAMPLE = 'https://www.google.com/maps/dir/Monumen+Nasional/Museum+Fatahil
           <span class="mt-2 flex items-center gap-1.5"><ModeIcon mode="jalan" /> Jalan kaki</span>
           <span class="mt-auto pt-3 font-semibold underline underline-offset-3">Coba rute contoh</span>
         </span>
-        <img :src="exampleMap" alt="" class="size-full min-h-52 border-l-2 border-ink object-cover lg:border-t-2 lg:border-l-0">
+        <img :src="exampleMap" width="800" height="1040" alt="" class="size-full min-h-52 border-l-2 border-ink object-cover lg:border-t-2 lg:border-l-0">
       </button>
 
       <div class="grid gap-10 lg:grid-cols-2">
