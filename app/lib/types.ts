@@ -50,6 +50,7 @@ export interface Route {
   mode: Mode
   distanceKm: number
   ascentM: number | null
+  descentM: number | null
   hasToll: boolean
   line: TrackPoint[]
   /** Indeks titik terakhir tiap ruas di `line`. Ruas ke-i menghubungkan stop i dan i+1. */
@@ -61,3 +62,18 @@ export type RouteResult
     | { ok: false, reason: 'too-far', limitKm?: number }
     | { ok: false, reason: 'too-many-stops', maxStops?: number }
     | { ok: false, reason: 'no-path' | 'no-road-nearby' | 'rate-limited' | 'network' }
+
+export interface RoadShare {
+  label: string
+  km: number
+}
+
+/** Ringkasan jalan di sepanjang rute, masing-masing dari yang terpanjang. */
+export interface Roads {
+  kinds: RoadShare[]
+  surfaces: RoadShare[]
+}
+
+export type RoadsResult
+  = | { ok: true, roads: Roads }
+    | { ok: false, reason: 'rate-limited' | 'network' }

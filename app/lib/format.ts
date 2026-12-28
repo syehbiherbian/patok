@@ -8,3 +8,12 @@ export function formatKm(km: number): string {
 export function formatClimb(meters: number): string {
   return meters.toLocaleString('id-ID', { maximumSignificantDigits: 2 })
 }
+
+export function formatAltitude(meters: number): string {
+  return Math.round(meters).toLocaleString('id-ID')
+}
+
+/** Bagian yang sangat pendek tetap disebut, supaya tidak tampak seperti nol. */
+export function formatShare(share: number): string {
+  return share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`
+}

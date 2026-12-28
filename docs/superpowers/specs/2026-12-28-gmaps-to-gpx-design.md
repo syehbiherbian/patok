@@ -47,7 +47,7 @@ Nomor 3 adalah fakta tentang API Google. Hubungannya dengan converter tertentu m
 
 1. User menempel link, atau seluruh teks yang dibagikan aplikasi Google Maps. Situs mengambil link-nya dan langsung membacanya.
 2. Mode dan titik tampil, rute digambar di peta beserta jarak dan perkiraan total tanjakan.
-3. Kalau perlu, user mengganti mode atau menggeser garis.
+3. Kalau perlu, user mengganti mode atau menggeser garis, melihat grafik elevasi, atau membuka tipe dan permukaan jalannya.
 4. User mengunduh GPX.
 
 ```
@@ -92,6 +92,8 @@ Di HP susunannya jadi satu kolom: input, peta, lalu panel mode, dengan tombol un
 | Short link gagal dibuka | Minta user menempel link panjang dari address bar |
 | Mesin rute gagal, jarak melewati batas, atau titik terlalu banyak | Sebabnya, dan mode tetap seperti semula. Kalau penyebabnya suntingan terakhir, "Urungkan" mengembalikan rute sebelumnya |
 | Rute motor masih lewat tol | Peringatan, tombol unduh tetap aktif |
+| Server tidak memberi data ketinggian | Bagian elevasi tidak ditampilkan |
+| Data tipe jalan gagal dimuat | Sebabnya dan tombol "Coba lagi". Rute dan unduhannya tidak terpengaruh |
 | Link baru dibaca saat rute lama masih dihitung | Jawaban lama diabaikan. Unduhan ditahan sampai garis di peta sudah yang terbaru |
 
 ## Arsitektur
@@ -117,7 +119,10 @@ Server hanya dibutuhkan untuk short link, karena Google tidak mengizinkan browse
 | `app/lib/gmaps/geocode-param.ts` | Membaca koordinat dari `geocode=` di link iPhone |
 | `app/lib/gmaps/feature-id.ts` | ID fitur Google menjadi lokasi perkiraan |
 | `app/lib/routing/request.ts` | Mode dan titik menjadi `RouteRequest`, atau `null` kalau ada yang belum pasti |
+| `app/lib/routing/server.ts` | Mengirim permintaan ke Valhalla dengan profil tiap mode |
 | `app/lib/routing/valhalla.ts` | `RouteRequest` menjadi `RouteResult` |
+| `app/lib/routing/roads.ts` | Tipe dan permukaan jalan di sepanjang rute |
+| `app/lib/profile.ts` | Grafik elevasi dari garis rute |
 | `app/lib/gpx/build.ts` | `Route` menjadi teks GPX 1.1 |
 | `app/lib/map-style.ts` | Style peta |
 | `app/components/` | Halaman awal, modal pilihan mode, penanda titik, peta, panel rute |
@@ -152,6 +157,7 @@ interface Route {
   mode: Mode
   distanceKm: number
   ascentM: number | null
+  descentM: number | null
   hasToll: boolean
   line: { lat: number, lon: number, ele: number | null }[]
   legEnds: number[]     // indeks titik terakhir tiap ruas, untuk tahu ruas mana yang digeser
@@ -212,6 +218,14 @@ Valhalla di server publik FOSSGIS. Alamatnya bisa diganti lewat `NUXT_PUBLIC_ROU
 - `elevation_interval: 30` memberi elevasi tiap 30 m. Nilai untuk tiap titik garis dihitung dengan interpolasi menurut jarak.
 - Saat garis digeser, rute dihitung ulang hanya ketika jari atau mouse dilepas.
 
+### Elevasi, tipe jalan, dan permukaan
+
+- Grafik elevasi dibuat dari ketinggian yang sudah ikut di jawaban rute, jadi tidak menambah permintaan.
+- Ketinggiannya dirata-rata sepanjang 150 m, dan rentang grafiknya minimal 50 m. Datanya ikut menghitung bangunan, jadi tanpa itu Jakarta tampak berbukit. Kemiringan tercuram sengaja tidak ditampilkan karena alasan yang sama: Monas ke Kota Tua terbaca 11%.
+- Tipe dan permukaan jalan butuh satu permintaan `/trace_attributes`, dengan garis dan mode yang sama. Karena kuota server gratisnya kecil, permintaan itu baru dikirim saat user membukanya, dan datanya dibuang begitu rutenya berubah.
+- `shape_match: walk_or_snap`, karena `edge_walk` saja ditolak untuk rute yang punya titik di tengah. Kalau yang dikenali kurang dari 90% jarak rute, hasilnya tidak ditampilkan.
+- Permukaan yang belum dicatat di OpenStreetMap ditebak Valhalla dari kelas jalannya, dan ini tertulis di halaman. Trotoar dan batas kecepatan tidak ditampilkan karena datanya hampir kosong di Jakarta.
+
 ### Peta
 
 MapLibre GL dengan tile OpenFreeMap: gratis, tanpa API key, boleh komersial, tanpa jaminan SLA. Style peta ditulis sendiri di `app/lib/map-style.ts` supaya warnanya mengikuti tema. Atribusi selalu terlihat di peta. Sumber data dan link "Laporkan kesalahan peta" ke `openstreetmap.org/fixthemap` ada di footer semua halaman.
@@ -253,6 +267,7 @@ Ciri khasnya adalah **warna mode**. Bilah atas, pilihan mode yang aktif, garis r
 - Bentuk khasnya **patok kilometer**: kepala kuning membulat, badan putih. Dipakai untuk jarak, penanda titik di peta, langkah menyalin link, dan logo.
 - Halaman awal berisi judul, janji situs dalam satu kalimat, kolom link, kartu rute contoh dengan gambar peta Monas ke Kota Tua, dan tiga langkah menyalin link.
 - Gambar peta itu ada di `app/assets/contoh-rute.svg`, dibuat dari data OpenStreetMap. Warna garis dan patoknya tertulis di file itu, jadi ikut diganti kalau warna tema berubah.
+- Grafik elevasi dan batang tipe jalan hanya memakai warna mode. Tiap batang punya nama, jarak, dan persentase, jadi tidak ada warna yang harus dihafal. Titik yang ditunjuk di grafik ikut tampil di peta.
 - Tiap mode juga punya ikon dan teks, jadi tidak bergantung pada warna saja.
 - Garis rute berwarna mode dengan tepi hitam tebal.
 - Peta memakai warna datar: daratan krem, jalan putih bertepi cokelat muda, label seperlunya. Tepi jalan kecil lebih samar kalau dilihat dari jauh. Garis rute harus jadi elemen paling menonjol.
@@ -304,6 +319,8 @@ Selesai kalau GPX berhasil diimpor ke aplikasi yang benar-benar dipakai pemilik 
 18. Isi halaman rute tidak melompat saat petanya selesai dimuat, dan isi halaman awal tidak melompat saat huruf dan gambarnya selesai dimuat.
 19. Judul, deskripsi, alamat resmi, dan gambar untuk link yang dibagikan terbaca tanpa JavaScript, dengan alamat lengkap.
 20. Alamat yang tidak ada dibalas 404, bukan halaman awal.
+21. Tipe jalan diminta dengan mode rutenya, hanya saat dibuka, dan jawaban untuk rute lama tidak pernah tampil di rute baru.
+22. Grafik elevasi bisa dibaca dengan mouse, jari, dan keyboard, dan jalan datar tidak tampak berbukit.
 
 ## Batas server gratis
 

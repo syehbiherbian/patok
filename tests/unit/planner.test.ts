@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Mode, Route, RouteRequest, RouteResult } from '~/lib/types'
+import type { Mode, RoadsResult, Route, RouteRequest, RouteResult } from '~/lib/types'
 import { createPlanner } from '~/lib/planner'
 import { PARIS_WALK, PERTH_NO_COORDS } from '../fixtures/links'
 
 const NO_MODE = 'https://www.google.com/maps/dir/-6.1754,106.8272/-6.1352,106.8133'
 const WALK = `${NO_MODE}/data=!4m2!4m1!3e2`
+const ROADS: RoadsResult = { ok: true, roads: { kinds: [{ label: 'Jalan kecil', km: 1 }], surfaces: [] } }
 const TITIK = { lat: -6.156, lon: 106.817 }
 
 function routeFor(request: RouteRequest): Route {
@@ -12,6 +13,7 @@ function routeFor(request: RouteRequest): Route {
     mode: request.mode,
     distanceKm: request.stops.length,
     ascentM: 0,
+    descentM: 0,
     hasToll: false,
     line: request.stops.map(s => ({ ...s.pos, ele: null })),
     legEnds: request.stops.slice(1).map((_, i) => i + 1),
@@ -19,15 +21,17 @@ function routeFor(request: RouteRequest): Route {
 }
 
 /**
- * Planner sungguhan. Yang diganti hanya dua panggilan jaringannya: buka short link dan hitung rute.
+ * Planner sungguhan. Yang diganti hanya panggilan jaringannya: buka short link, hitung rute, dan data jalan.
  * `hold` menahan jawaban short link, untuk meniru jaringan yang lambat.
  */
 function setup(
   answer: (request: RouteRequest) => RouteResult | Promise<RouteResult> = r => ({ ok: true, route: routeFor(r) }),
   hold: () => Promise<void> = async () => {},
+  roads: (route: Route) => RoadsResult | Promise<RoadsResult> = () => ROADS,
 ) {
   const requests: RouteRequest[] = []
   const expanded: string[] = []
+  const asked: Route[] = []
   const planner = createPlanner({
     async expand(url) {
       expanded.push(url)
@@ -38,8 +42,12 @@ function setup(
       requests.push(request)
       return answer(request)
     },
+    async roads(route) {
+      asked.push(route)
+      return roads(route)
+    },
   })
-  return { planner, requests, expanded }
+  return { planner, requests, expanded, asked }
 }
 
 const modes = (requests: RouteRequest[]) => requests.map(r => r.mode)
@@ -344,5 +352,60 @@ describe('membaca link', () => {
     await planner.readText(PARIS_WALK)
     expect(planner.canUndo.value).toBe(false)
     expect(planner.stops.value[0]!.name).toBe('Tour Eiffel')
+  })
+})
+
+describe('data jalan', () => {
+  it('baru diminta saat user membukanya, dan hanya sekali untuk rute yang sama', async () => {
+    const { planner, asked } = setup()
+    await planner.readText(WALK)
+    expect(asked).toEqual([])
+    expect(planner.roads.value).toBeNull()
+
+    const first = planner.loadRoads()
+    expect(planner.isReadingRoads.value).toBe(true)
+    await Promise.all([first, planner.loadRoads()])
+    await planner.loadRoads()
+    expect(asked).toEqual([planner.route.value])
+    expect(planner.isReadingRoads.value).toBe(false)
+    expect(planner.roads.value).toEqual(ROADS)
+  })
+
+  it('hilang begitu rutenya berubah, tanpa meminta ulang', async () => {
+    const { planner, asked } = setup()
+    await planner.readText(WALK)
+    await planner.loadRoads()
+    await planner.addVia(0, TITIK)
+    expect(planner.roads.value).toBeNull()
+    expect(asked).toHaveLength(1)
+  })
+
+  it('jawaban untuk rute lama tidak dipasang di rute baru', async () => {
+    let reply = (_: RoadsResult) => {}
+    const { planner } = setup(undefined, undefined, () => new Promise(resolve => (reply = resolve)))
+    await planner.readText(WALK)
+    const late = planner.loadRoads()
+    await planner.chooseMode('sepeda')
+    reply(ROADS)
+    await late
+    expect(planner.roads.value).toBeNull()
+    expect(planner.isReadingRoads.value).toBe(false)
+  })
+
+  it('bisa dicoba lagi setelah gagal, dan rutenya tetap ada', async () => {
+    const answers: RoadsResult[] = [{ ok: false, reason: 'network' }, ROADS]
+    const { planner } = setup(undefined, undefined, () => answers.shift()!)
+    await planner.readText(WALK)
+    await planner.loadRoads()
+    expect(planner.roads.value).toEqual({ ok: false, reason: 'network' })
+    expect(planner.canDownload.value).toBe(true)
+    await planner.loadRoads()
+    expect(planner.roads.value).toEqual(ROADS)
+  })
+
+  it('tidak meminta apa pun kalau belum ada rute', async () => {
+    const { planner, asked } = setup()
+    await planner.loadRoads()
+    expect(asked).toEqual([])
   })
 })

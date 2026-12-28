@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Planner } from '~/lib/planner'
+import type { LatLon } from '~/lib/types'
 import { mdiDownload } from '@mdi/js'
 import { formatClimb, formatKm } from '~/lib/format'
 import { buildGpx, gpxFileName } from '~/lib/gpx/build'
@@ -28,8 +29,13 @@ const status = computed(() => {
   return route.value ? `Rute ${formatKm(route.value.distanceKm)} kilometer siap diunduh` : ''
 })
 
+// Titik yang sedang ditunjuk di grafik elevasi.
+const position = shallowRef<LatLon | null>(null)
 const savedAs = ref('')
-watch(route, () => savedAs.value = '')
+watch(route, () => {
+  savedAs.value = ''
+  position.value = null
+})
 
 /** Isinya diambil dari rute yang sama dengan yang digambar di peta. */
 function download() {
@@ -62,6 +68,7 @@ function download() {
         :stops
         :is-routing
         :placing
+        :position
         @add-via="addVia"
         @move-stop="moveStop"
       />
@@ -91,6 +98,11 @@ function download() {
         <RouteNotices :planner />
         <ModeSwitch v-if="mode" :mode @choose="chooseMode" />
         <StopList :planner />
+        <template v-if="route">
+          <!-- Sama seperti garis di peta, isinya dari rute lama sampai yang baru selesai dihitung. -->
+          <ElevationChart :route :class="{ 'opacity-35': isRouting }" @point="position = $event" />
+          <RoadSummary :planner />
+        </template>
       </div>
 
       <div v-if="route || isRouting" class="sticky bottom-0 z-10 border-t-2 border-ink bg-paper px-5 pt-3 pb-4 lg:px-6">

@@ -17,9 +17,11 @@ const json = (route: Route, body: unknown, status = 200) =>
  */
 export async function fakeServers(page: Page, options: {
   answer?: (call: RoutingCall) => { status: number, body: unknown }
+  roads?: () => { status: number, body: unknown }
   resolve?: (shortLink: string) => { status: number, body: unknown }
 } = {}) {
   const calls: RoutingCall[] = []
+  const roadCalls: { costing: string }[] = []
   const problems: string[] = []
   page.on('pageerror', error => problems.push(error.message))
 
@@ -34,6 +36,11 @@ export async function fakeServers(page: Page, options: {
     : route.fulfill({ status: 200, contentType: 'application/x-protobuf', headers: CORS, body: '' }))
   await page.route('https://valhalla1.openstreetmap.de/**', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
+    if (route.request().url().endsWith('/trace_attributes')) {
+      roadCalls.push(route.request().postDataJSON())
+      const { status, body } = options.roads?.() ?? { status: 200, body: SOME_ROADS }
+      return json(route, body, status)
+    }
     const call = route.request().postDataJSON() as RoutingCall
     calls.push(call)
     const { status, body } = options.answer?.(call) ?? { status: 200, body: straightRoute(call) }
@@ -45,7 +52,15 @@ export async function fakeServers(page: Page, options: {
       return json(route, body, status)
     })
   }
-  return { calls, problems }
+  return { calls, roadCalls, problems }
+}
+
+const SOME_ROADS = {
+  edges: [
+    { length: 4.2, use: 'road', road_class: 'primary', surface: 'paved_smooth' },
+    { length: 1.4, use: 'footway', road_class: 'service_other', surface: 'compacted' },
+    { length: 0.032, use: 'cycleway', road_class: 'service_other', surface: 'paved' },
+  ],
 }
 
 export function straightRoute(call: RoutingCall, hasToll = false) {

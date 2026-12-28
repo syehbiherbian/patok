@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { distanceMeters, nearestOnRoute } from '~/lib/geo'
 import { climbMeters, elevationAlong } from '~/lib/routing/elevation'
-import { decodePolyline } from '~/lib/routing/polyline'
+import { decodePolyline, encodePolyline } from '~/lib/routing/polyline'
 
 describe('distanceMeters', () => {
   it.each([
@@ -17,6 +18,13 @@ describe('decodePolyline', () => {
     expect(decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@')).toEqual([
       { lat: 3.85, lon: -12.02 }, { lat: 4.07, lon: -12.095 }, { lat: 4.3252, lon: -12.6453 },
     ])
+  })
+})
+
+describe('encodePolyline', () => {
+  it('menghasilkan teks yang sama dengan kiriman Valhalla', () => {
+    const shape = JSON.parse(readFileSync(new URL('../fixtures/valhalla-roads.json', import.meta.url), 'utf8')).shape
+    expect(encodePolyline(decodePolyline(shape))).toBe(shape)
   })
 })
 

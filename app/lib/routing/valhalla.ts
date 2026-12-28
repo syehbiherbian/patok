@@ -1,13 +1,8 @@
 import type { Mode, Route, RouteRequest, RouteResult, TrackPoint } from '../types'
+import type { RoutingOptions } from './server'
 import { climbMeters, elevationAlong } from './elevation'
 import { decodePolyline } from './polyline'
-
-export interface RoutingOptions {
-  baseUrl: string
-  /** Nama situs untuk pengelola server publik. Kosong berarti tidak dikirim. */
-  clientId: string
-  fetch?: typeof globalThis.fetch
-}
+import { askValhalla } from './server'
 
 interface ValhallaLeg {
   shape: string
@@ -21,46 +16,24 @@ interface ValhallaTrip {
 }
 
 const ELEVATION_INTERVAL_M = 30
-const TIMEOUT_MS = 20_000
-
-const PROFILES: Record<Mode, { costing: string, options?: Record<string, number> }> = {
-  jalan: { costing: 'pedestrian' },
-  sepeda: { costing: 'bicycle' },
-  // Profil motor bawaan memilih jalan tol. `use_highways: 0` jangan ditambahkan: jalan arteri ikut
-  // dihindari dan rutenya memutar jauh (Jakarta-Bandung 225 km, padahal cukup 176 km).
-  motor: { costing: 'motorcycle', options: { use_tolls: 0 } },
-  mobil: { costing: 'auto' },
-}
 
 /**
  * Menghitung rute dengan mode yang diminta. Kalau gagal, sebabnya dikembalikan apa adanya.
  * Fungsi ini tidak boleh mencoba ulang dengan mode lain.
  */
 export async function fetchRoute(request: RouteRequest, options: RoutingOptions): Promise<RouteResult> {
-  const send = options.fetch ?? globalThis.fetch
-  const profile = PROFILES[request.mode]
   try {
-    const response = await send(`${options.baseUrl.replace(/\/$/, '')}/route`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(options.clientId && { 'x-client-id': options.clientId }),
-      },
-      body: JSON.stringify({
-        locations: request.stops.map(({ pos, via }) => ({
-          lat: pos.lat,
-          lon: pos.lon,
-          // Tidak boleh putar balik di titik geser, tapi batas ruasnya tetap dibutuhkan untuk mengedit.
-          type: via ? 'break_through' : 'break',
-        })),
-        costing: profile.costing,
-        costing_options: profile.options && { [profile.costing]: profile.options },
-        units: 'kilometers',
-        directions_type: 'none',
-        elevation_interval: ELEVATION_INTERVAL_M,
-      }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
+    const response = await askValhalla('route', request.mode, {
+      locations: request.stops.map(({ pos, via }) => ({
+        lat: pos.lat,
+        lon: pos.lon,
+        // Tidak boleh putar balik di titik geser, tapi batas ruasnya tetap dibutuhkan untuk mengedit.
+        type: via ? 'break_through' : 'break',
+      })),
+      units: 'kilometers',
+      directions_type: 'none',
+      elevation_interval: ELEVATION_INTERVAL_M,
+    }, options)
     if (response.status === 429) return { ok: false, reason: 'rate-limited' }
     const answer = await response.json()
     return response.ok
@@ -84,10 +57,12 @@ function toRoute(mode: Mode, trip: ValhallaTrip): Route {
     })
     legEnds.push(line.length - 1)
   }
+  const samples = trip.legs.flatMap(leg => leg.elevation ?? [])
   return {
     mode,
     distanceKm: trip.summary.length,
-    ascentM: climbMeters(trip.legs.flatMap(leg => leg.elevation ?? [])),
+    ascentM: climbMeters(samples),
+    descentM: climbMeters(samples.toReversed()),
     hasToll: trip.summary.has_toll,
     line,
     legEnds,

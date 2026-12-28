@@ -1,6 +1,6 @@
 import { computed, shallowRef } from 'vue'
 import type { ExpandResult } from '#shared/google-links'
-import type { LatLon, Mode, ParsedLink, Route, RouteRequest, RouteResult, Stop } from './types'
+import type { LatLon, Mode, ParsedLink, RoadsResult, Route, RouteRequest, RouteResult, Stop } from './types'
 import { isShortLink } from '#shared/google-links'
 import { findMapsLink } from './gmaps/extract'
 import { parseMapsLink } from './gmaps/parse'
@@ -9,6 +9,7 @@ import { prepareRequest } from './routing/request'
 export interface PlannerIo {
   expand: (shortLink: string) => Promise<ExpandResult>
   route: (request: RouteRequest) => Promise<RouteResult>
+  roads: (route: Route) => Promise<RoadsResult>
 }
 
 export type Phase = 'start' | 'place-stop' | 'map'
@@ -35,6 +36,12 @@ export function createPlanner(io: PlannerIo) {
   const route = shallowRef<Route | null>(null)
   const routeProblem = shallowRef<RouteFailure | null>(null)
   const isRouting = shallowRef(false)
+
+  // Disimpan bersama rutenya, jadi data rute lama tidak bisa tampil di rute baru.
+  const roadsAnswer = shallowRef<{ route: Route, result: RoadsResult | null } | null>(null)
+  const currentRoads = computed(() => roadsAnswer.value?.route === route.value ? roadsAnswer.value : null)
+  const roads = computed(() => currentRoads.value?.result ?? null)
+  const isReadingRoads = computed(() => currentRoads.value !== null && currentRoads.value.result === null)
 
   // Keadaan lengkap pertama dari link ini, tujuan tombol "Kembali ke rute awal".
   let original: { mode: Mode, stops: Stop[] } | null = null
@@ -119,6 +126,18 @@ export function createPlanner(io: PlannerIo) {
     routeProblem.value = result.ok ? null : result
   }
 
+  /**
+   * Tipe dan permukaan jalan butuh satu permintaan lagi ke server, dan kuota server gratisnya kecil.
+   * Karena itu datanya hanya diminta saat user ingin melihatnya.
+   */
+  async function loadRoads() {
+    const asked = route.value
+    if (!asked || isReadingRoads.value || roads.value?.ok) return
+    roadsAnswer.value = { route: asked, result: null }
+    const result = await io.roads(asked)
+    if (roadsAnswer.value?.route === asked) roadsAnswer.value = { route: asked, result }
+  }
+
   /** Menjawab pertanyaan mode untuk link baru, atau mengganti mode rute yang sedang tampil. */
   async function chooseMode(next: Mode) {
     if (linkWithoutMode.value) load(linkWithoutMode.value, next)
@@ -199,6 +218,8 @@ export function createPlanner(io: PlannerIo) {
     route,
     routeProblem,
     isRouting,
+    roads,
+    isReadingRoads,
     canUndo: computed(() => history.value.length > 0),
     // Yang diunduh harus sama dengan garis di peta, jadi tidak boleh saat rutenya sedang berganti.
     canDownload: computed(() => route.value !== null && !isRouting.value),
@@ -212,6 +233,7 @@ export function createPlanner(io: PlannerIo) {
     undo,
     reset,
     retry: calculate,
+    loadRoads,
     startOver,
   }
 }

@@ -70,10 +70,19 @@ describe('jawaban mesin rute', () => {
     if (!result.ok) throw new Error(result.reason)
     const { route } = result
     expect(route).toMatchObject({ mode: 'jalan', distanceKm: 6.041, hasToll: false, ascentM: 30, legEnds: [152, 266] })
+    expect(route.descentM).toBeGreaterThanOrEqual(0)
     expect(route.line).toHaveLength(267)
     expect(route.line[0]).toEqual({ lat: -6.175298, lon: 106.827173, ele: 2.5 })
     expect(route.line[152]).toMatchObject({ lat: -6.155814, lon: 106.816984, ele: 3.2 })
     expect(route.line[266]).toEqual({ lat: -6.135033, lon: 106.812955, ele: 7.5 })
+  })
+
+  it('menghitung turunan terpisah dari tanjakan', async () => {
+    const answer = JSON.parse(TWO_LEGS)
+    answer.trip.legs[0].elevation = [0, 100, 60]
+    answer.trip.legs[1].elevation = [60, 20]
+    const result = await fetchRoute(request('jalan'), server(() => Response.json(answer)).options)
+    expect(result).toMatchObject({ ok: true, route: { ascentM: 100, descentM: 80 } })
   })
 
   it('meneruskan tanda tol dari server', async () => {

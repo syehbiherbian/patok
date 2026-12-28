@@ -19,6 +19,7 @@ const ROUTE: Route = {
   mode: 'jalan',
   distanceKm: 6.041,
   ascentM: 30,
+  descentM: 20,
   hasToll: false,
   line: [
     { lat: -6.175298, lon: 106.827173, ele: 2.5 },

@@ -31,6 +31,8 @@ Tiga aturan ini tidak boleh dilanggar, dan masing-masing dijaga oleh tes:
 | ------ | ------ |
 | Membaca link | `app/lib/gmaps/` |
 | Menghitung rute | `app/lib/routing/` |
+| Tipe dan permukaan jalan | `app/lib/routing/roads.ts` |
+| Grafik elevasi | `app/lib/profile.ts`, `app/components/ElevationChart.vue` |
 | Menulis GPX | `app/lib/gpx/build.ts` |
 | Alur dari link sampai rute, termasuk tiga aturan di atas | `app/lib/planner.ts` |
 | Membuka short link | `server/api/resolve.post.ts` |
@@ -70,7 +72,7 @@ Server publik FOSSGIS cukup untuk dipakai sendiri dan teman. Batasnya:
 
 - Paling banyak 10 titik per rute, termasuk titik awal, tujuan, dan titik geser.
 - Jalan kaki sampai 100 km, sepeda sampai 150 km.
-- Rata-rata 10 permintaan per menit untuk seluruh pengunjung situs. Tiap geseran garis adalah satu permintaan.
+- Rata-rata 10 permintaan per menit untuk seluruh pengunjung situs. Tiap geseran garis adalah satu permintaan, begitu juga tiap kali tipe jalan dibuka.
 - Tidak untuk situs yang ramai, dan tidak boleh jadi bagian utama layanan komersial. [Aturan lengkapnya](https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/).
 
 Di server Valhalla sendiri, batas-batas itu bisa diatur. Di situs ini cukup ganti `NUXT_PUBLIC_ROUTING_URL`.

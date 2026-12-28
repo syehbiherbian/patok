@@ -19,6 +19,8 @@ const props = defineProps<{
   isRouting: boolean
   /** Titik yang sedang ditentukan lokasinya. Petanya digeser di bawah pin yang diam di tengah. */
   placing: { letter: string, center: LatLon, zoom: number } | null
+  /** Titik yang sedang ditunjuk di grafik elevasi. */
+  position: LatLon | null
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const isUnsupported = ref(false)
 let map: MapLibreMap | undefined
 let markers: Marker[] = []
 let grip: Marker | undefined
+let positionMarker: Marker | undefined
 let gripLeg = 0
 let isDragging = false
 let isStyleReady = false
@@ -80,6 +83,7 @@ onMounted(() => {
     drawRoute()
   })
   addGrip(map)
+  addPositionMarker(map)
   drawMarkers()
 })
 
@@ -92,6 +96,10 @@ watch(() => props.route, (route, previous) => {
 })
 watch(() => props.isRouting, drawRoute)
 watch(() => props.stops, drawMarkers)
+watch(() => props.position, (position) => {
+  if (position) positionMarker?.setLngLat(toLngLat(position))
+  if (positionMarker) positionMarker.getElement().hidden = !position
+})
 watch(() => props.placing, (placing) => {
   drawMarkers()
   if (placing) map?.flyTo({ center: toLngLat(placing.center), zoom: placing.zoom })
@@ -206,6 +214,14 @@ function addGrip(map: MapLibreMap) {
   })
 }
 
+function addPositionMarker(map: MapLibreMap) {
+  const element = document.createElement('div')
+  element.className = 'position-marker'
+  element.dataset.position = ''
+  element.hidden = true
+  positionMarker = new Marker({ element }).setLngLat([0, 0]).addTo(map)
+}
+
 /**
  * Dipanggil saat mouse bergerak, dan juga saat layar diketuk karena browser meniru mouse di situ.
  * `mouseleave` milik layer tidak bisa dipakai: pegangan yang muncul di bawah kursor ikut memicunya.
@@ -269,6 +285,17 @@ function hideGrip() {
   border: 5px solid var(--color-ink);
   border-radius: 50%;
   background: var(--color-white);
+}
+
+.position-marker {
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  border: 4px solid var(--color-white);
+  border-radius: 50%;
+  background: var(--color-ink);
+  outline: 2px solid var(--color-ink);
+  pointer-events: none;
 }
 
 /* Daerah sentuhnya lebih besar daripada gambarnya. */
