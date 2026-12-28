@@ -3,7 +3,7 @@ const { contactEmail } = useRuntimeConfig().public
 </script>
 
 <template>
-  <footer class="space-y-3 text-[0.9375rem] leading-relaxed *:max-w-prose">
+  <footer class="space-y-3 text-[0.9375rem] leading-relaxed *:max-w-prose after:block after:h-(--badge-room)">
     <p>
       Link dan rute tidak disimpan di situs ini. Untuk menghitung rute, semua titiknya dikirim ke server
       FOSSGIS, dan server itu mencatat permintaan yang masuk.

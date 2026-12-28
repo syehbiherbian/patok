@@ -60,7 +60,7 @@ function download() {
       Di HP, petanya hanya mengisi sisa layar, supaya jarak, mode, dan tombol unduh terlihat tanpa menggulir.
       Tempatnya sudah tersedia sebelum petanya selesai dimuat, supaya isi di bawahnya tidak melompat.
     -->
-    <div class="h-[calc(100svh-25.5rem)] min-h-60 border-b-2 border-ink lg:col-start-2 lg:row-start-2 lg:h-auto lg:border-b-0 lg:border-l-2">
+    <div class="h-[calc(100svh-25.5rem-var(--badge-room))] min-h-[calc(15rem-var(--badge-room))] border-b-2 border-ink lg:col-start-2 lg:row-start-2 lg:h-auto lg:border-b-0 lg:border-l-2">
       <LazyRouteMap
         ref="map"
         class="size-full"
@@ -105,7 +105,7 @@ function download() {
         </template>
       </div>
 
-      <div v-if="route || isRouting" class="sticky bottom-0 z-10 border-t-2 border-ink bg-paper px-5 pt-3 pb-4 lg:px-6">
+      <div v-if="route || isRouting" class="sticky bottom-0 z-10 border-t-2 border-ink bg-paper px-5 pt-3 pb-[calc(1rem+var(--badge-room))] lg:px-6">
         <button type="button" class="btn-main w-full disabled:btn-idle" :disabled="!canDownload" @click="download">
           <SvgIcon v-if="canDownload" :path="mdiDownload" />
           {{ canDownload ? 'Unduh GPX' : 'Menghitung rute' }}

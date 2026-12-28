@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { PERTH_NO_COORDS } from '../fixtures/links'
 import { browserLink, fakeServers, readLink } from './fakes'
@@ -106,4 +106,45 @@ test('peringatan bahwa posisi patoknya hanya perkiraan terbaca tanpa menggulir',
   await readLink(page, 'https://www.google.com/maps/dir/-6.1754,106.8272/Museum+Fatahillah,+Jl.+Taman+Fatahillah+No.1/data=!4m6!4m5!1m0!1m2!1m1!1s0x2e6a1dfb1f3b0a5b:0x7c5b0d1f1b1c1d1e!3e1')
   await expect(page.getByRole('heading', { name: 'Tandai tujuan' })).toBeVisible()
   await expectAboveBar(page.getByText('meleset ratusan meter'), page.getByRole('button', { name: 'Sudah pas' }))
+})
+
+/** Netlify paket gratis menempelkan label ini di pojok kanan bawah, di atas semua isi halaman. */
+async function addNetlifyBadge(page: Page) {
+  await page.evaluate(() => {
+    const badge = document.createElement('iframe')
+    badge.id = 'nl-badge-frame'
+    badge.style.cssText = 'position:fixed;right:18px;bottom:18px;width:176px;height:38px;border:0;background:#14272d;z-index:2147483645'
+    document.body.append(badge)
+  })
+  return page.locator('#nl-badge-frame')
+}
+
+async function expectAboveBadge(content: Locator, badge: Locator) {
+  await expect(content).toBeInViewport({ ratio: 1 })
+  const box = (await content.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual((await badge.boundingBox())!.y)
+}
+
+test('label Netlify tidak menutupi tombol unduh dan catatan di kaki halaman', async ({ page }) => {
+  await fakeServers(page)
+  await page.goto('/')
+  await readLink(page, browserLink('jalan'))
+  const download = page.getByRole('button', { name: 'Unduh GPX' })
+  await expect(download).toBeEnabled()
+  const badge = await addNetlifyBadge(page)
+  await expectAboveBadge(download, badge)
+  await expectAboveBar(page.getByRole('group', { name: 'Mode perjalanan' }), download)
+
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  await expectAboveBadge(page.getByRole('link', { name: 'Laporkan kesalahan peta' }), badge)
+})
+
+test('label Netlify tidak menutupi tombol saat menaruh titik', async ({ page }) => {
+  await fakeServers(page)
+  await page.goto('/')
+  await readLink(page, PERTH_NO_COORDS)
+  const done = page.getByRole('button', { name: 'Sudah pas' })
+  await expect(done).toBeEnabled()
+  await expectAboveBadge(done, await addNetlifyBadge(page))
+  await expectAboveBar(page.getByText('Geser peta sampai'), done)
 })

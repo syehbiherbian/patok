@@ -60,7 +60,7 @@ function findMe() {
       </p>
       <p v-if="remaining > 0" class="leading-normal">Setelah ini masih ada {{ remaining }} titik lagi.</p>
     </div>
-    <div class="sticky bottom-0 z-10 border-t-2 border-ink bg-paper px-5 pt-3 pb-4 lg:px-6">
+    <div class="sticky bottom-0 z-10 border-t-2 border-ink bg-paper px-5 pt-3 pb-[calc(1rem+var(--badge-room))] lg:px-6">
       <button type="button" class="btn-main w-full disabled:btn-idle" :disabled="zoom < CLOSE_ENOUGH" @click="emit('confirm')">
         {{ zoom < CLOSE_ENOUGH ? 'Perbesar peta dulu' : 'Sudah pas' }}
       </button>

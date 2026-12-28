@@ -44,6 +44,15 @@
   /* Warna mode yang aktif. Diganti dari app.vue begitu modenya diketahui. */
   :root {
     --mode: var(--color-sun);
+    --badge-room: 0rem;
+  }
+
+  /* Netlify paket gratis menempelkan label setinggi 56px di pojok kanan bawah. Di layar yang belum dua
+     kolom, isi yang menempel di bawah dinaikkan selama label itu ada. */
+  @media (width < 64rem) {
+    html:has(#nl-badge-frame) {
+      --badge-room: 3rem;
+    }
   }
 
   html {
