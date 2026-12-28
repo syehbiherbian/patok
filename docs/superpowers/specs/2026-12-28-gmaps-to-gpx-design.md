@@ -246,7 +246,7 @@ MapLibre GL dengan tile OpenFreeMap: gratis, tanpa API key, boleh komersial, tan
 
 ### Privasi
 
-Situs tidak menyimpan link maupun rute. Titik rute dikirim ke server FOSSGIS, yang mencatat permintaan di log servernya. Ini ditulis singkat di footer.
+Situs tidak menyimpan link, gambar, maupun rute. Titik rute dikirim ke server FOSSGIS, yang mencatat permintaan di log servernya. Nama tempat yang dicari di papan gambar dikirim ke Photon. Ini ditulis singkat di footer.
 
 ## Tampilan
 
@@ -293,7 +293,7 @@ Ciri khasnya adalah **warna mode**. Bilah atas, pilihan mode yang aktif, garis r
 Tampilan link di WhatsApp dan di hasil pencarian baru bisa dicek setelah situsnya punya alamat publik.
 Selesai kalau GPX berhasil diimpor ke aplikasi yang benar-benar dipakai pemilik project.
 
-**Ditunda atas permintaan pemilik project:** menggambar bentuk bebas di peta, lalu situs mencarikan jalan yang mengikutinya.
+**Fase 5. Menggambar rute. Selesai.** User menggambar bentuk apa saja, lalu situs mencarikan jalan yang mengikutinya. Rancangannya di [spec tersendiri](2026-12-28-gambar-rute-design.md).
 
 **Nanti, kalau terbukti perlu:** server Valhalla sendiri, tombol Share langsung dari HP, pencarian nama tempat, dan opsi hindari tol untuk mobil.
 

@@ -1,6 +1,7 @@
 import { computed, shallowRef } from 'vue'
 import type { ExpandResult } from '#shared/google-links'
-import type { LatLon, Mode, ParsedLink, RoadsResult, Route, RouteRequest, RouteResult, Stop } from './types'
+import type { Drawing } from './sketch/drawing'
+import type { LatLon, Mode, ParsedLink, RoadsResult, Route, RouteFailure, RouteRequest, RouteResult, Stop } from './types'
 import { isShortLink } from '#shared/google-links'
 import { findMapsLink } from './gmaps/extract'
 import { parseMapsLink } from './gmaps/parse'
@@ -9,17 +10,18 @@ import { prepareRequest } from './routing/request'
 export interface PlannerIo {
   expand: (shortLink: string) => Promise<ExpandResult>
   route: (request: RouteRequest) => Promise<RouteResult>
+  /** Mengubah gambar jadi rute, dengan mode yang sama persis. */
+  draw: (mode: Mode, drawing: Drawing) => Promise<RouteResult>
   roads: (route: Route) => Promise<RoadsResult>
 }
 
-export type Phase = 'start' | 'place-stop' | 'map'
+export type Phase = 'start' | 'draw' | 'place-stop' | 'map'
 export type LinkProblem = 'no-link' | 'not-directions' | 'my-maps' | 'short-link-not-found' | 'short-link-unreadable'
-export type RouteFailure = Extract<RouteResult, { ok: false }>
 export type Planner = ReturnType<typeof createPlanner>
 
 /**
- * Semua keputusan antara link dan garis rute. Tiga aturan yang tidak boleh dilanggar di sini:
- * mode hanya datang dari link atau pilihan user, mode kosong ditanyakan, dan rute yang gagal
+ * Semua keputusan antara link atau gambar dan garis rute. Tiga aturan yang tidak boleh dilanggar di
+ * sini: mode hanya datang dari link atau pilihan user, mode kosong ditanyakan, dan rute yang gagal
  * tidak pernah dicoba lagi dengan mode lain.
  */
 export function createPlanner(io: PlannerIo) {
@@ -28,6 +30,14 @@ export function createPlanner(io: PlannerIo) {
   const linkWithoutMode = shallowRef<ParsedLink | null>(null)
   const linkProblem = shallowRef<LinkProblem | null>(null)
   const isReading = shallowRef(false)
+
+  // User ingin menggambar, tapi modenya belum dipilih.
+  const wantsToDraw = shallowRef(false)
+  // User membuka pilihan mode dari papan gambar.
+  const wantsOtherMode = shallowRef(false)
+  const isDrawing = shallowRef(false)
+  /** Gambar yang jadi asal rute ini. null kalau rutenya dari link. */
+  const drawing = shallowRef<Drawing | null>(null)
 
   const mode = shallowRef<Mode | null>(null)
   const stops = shallowRef<Stop[]>([])
@@ -55,6 +65,8 @@ export function createPlanner(io: PlannerIo) {
   })
 
   const phase = computed<Phase>(() => {
+    if (isDrawing.value) return 'draw'
+    if (drawing.value) return 'map'
     if (!link.value) return 'start'
     return stopToPlace.value === null ? 'map' : 'place-stop'
   })
@@ -99,12 +111,18 @@ export function createPlanner(io: PlannerIo) {
   }
 
   function load(next: ParsedLink | null, itsMode: Mode | null) {
-    linkWithoutMode.value = null
+    dropQuestion()
+    isDrawing.value = false
+    drawing.value = null
     link.value = next
     mode.value = itsMode
     stops.value = next?.stops ?? []
     history.value = []
     original = null
+    dropRoute()
+  }
+
+  function dropRoute() {
     latestRoute++
     route.value = null
     routeProblem.value = null
@@ -112,14 +130,22 @@ export function createPlanner(io: PlannerIo) {
   }
 
   async function calculate() {
+    if (drawing.value) {
+      if (mode.value) await finish(io.draw(mode.value, drawing.value))
+      return
+    }
     const request = prepareRequest(mode.value, stops.value)
     if (!request) return
     original ??= { mode: request.mode, stops: stops.value }
+    await finish(io.route(request))
+  }
 
+  /** Hasil yang datang setelah permintaan berikutnya dikirim sudah tidak berlaku. */
+  async function finish(answer: Promise<RouteResult>) {
     const run = ++latestRoute
     routeProblem.value = null
     isRouting.value = true
-    const result = await io.route(request)
+    const result = await answer
     if (run !== latestRoute) return
     isRouting.value = false
     route.value = result.ok ? result.route : null
@@ -138,17 +164,58 @@ export function createPlanner(io: PlannerIo) {
     if (roadsAnswer.value?.route === asked) roadsAnswer.value = { route: asked, result }
   }
 
-  /** Menjawab pertanyaan mode untuk link baru, atau mengganti mode rute yang sedang tampil. */
+  /** Menjawab pertanyaan mode untuk link atau gambar baru, atau mengganti mode yang sedang dipakai. */
   async function chooseMode(next: Mode) {
+    wantsOtherMode.value = false
+    if (wantsToDraw.value) {
+      load(null, next)
+      isDrawing.value = true
+      return
+    }
     if (linkWithoutMode.value) load(linkWithoutMode.value, next)
     else if (next === mode.value) return
     else mode.value = next
-    await calculate()
+    if (!isDrawing.value) await calculate()
   }
 
   /** Pertanyaan modenya ditutup tanpa dijawab. */
-  function dropLinkWithoutMode() {
+  function dropQuestion() {
     linkWithoutMode.value = null
+    wantsToDraw.value = false
+    wantsOtherMode.value = false
+  }
+
+  /** Modenya ditanyakan dulu, karena rute dari gambar tidak punya mode bawaan. */
+  function startDrawing() {
+    dropQuestion()
+    wantsToDraw.value = true
+  }
+
+  function askMode() {
+    dropQuestion()
+    wantsOtherMode.value = true
+  }
+
+  /** Alasan modenya sedang ditanyakan. null kalau tidak ada pertanyaan. */
+  const question = computed(() => {
+    if (linkWithoutMode.value) return linkWithoutMode.value.modeIssue ?? 'missing'
+    if (wantsToDraw.value) return 'new-drawing'
+    return wantsOtherMode.value ? 'other-mode' : null
+  })
+
+  async function finishDrawing(finished: Drawing) {
+    if (!isDrawing.value || finished.strokes.length === 0) return
+    drawing.value = finished
+    isDrawing.value = false
+    await calculate()
+  }
+
+  /** Kembali ke papan gambar. Rute lamanya dibuang karena gambarnya akan berubah. */
+  function editDrawing() {
+    if (!drawing.value) return
+    drawing.value = null
+    isDrawing.value = true
+    dropRoute()
   }
 
   async function edit(next: Stop[]) {
@@ -208,9 +275,10 @@ export function createPlanner(io: PlannerIo) {
   return {
     phase,
     link,
-    linkWithoutMode,
+    question,
     linkProblem,
     isReading,
+    drawing,
     mode,
     changedFrom,
     stops,
@@ -225,7 +293,11 @@ export function createPlanner(io: PlannerIo) {
     canDownload: computed(() => route.value !== null && !isRouting.value),
     readText,
     chooseMode,
-    dropLinkWithoutMode,
+    dropQuestion,
+    startDrawing,
+    askMode,
+    finishDrawing,
+    editDrawing,
     placeStop,
     moveStop,
     addVia,

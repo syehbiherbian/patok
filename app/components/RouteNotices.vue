@@ -4,7 +4,7 @@ import { formatKm } from '~/lib/format'
 import { MODE_LABEL } from '~/lib/modes'
 
 const props = defineProps<{ planner: Planner }>()
-const { mode, link, route, routeProblem, retry } = props.planner
+const { mode, link, drawing, route, routeProblem, retry } = props.planner
 
 const modeName = computed(() => mode.value ? MODE_LABEL[mode.value].toLowerCase() : '')
 
@@ -24,7 +24,22 @@ const failure = computed((): { title: string, text: string, canRetry: boolean } 
         text: `Server rute gratis yang dipakai situs ini hanya menerima ${problem.maxStops ? `${problem.maxStops} titik` : 'sedikit titik'} per rute, termasuk titik geser. Hapus beberapa titik geser, atau pecah rutenya jadi beberapa bagian di Google Maps.`,
         canRetry: false,
       }
+    case 'no-roads':
+      return {
+        title: `Jalan untuk ${modeName.value} terlalu jarang di sini`,
+        text: 'Ubah gambarnya, lalu geser ke daerah yang jalannya lebih rapat.',
+        canRetry: false,
+      }
+    case 'too-big':
+      return { title: 'Gambarnya terlalu besar', text: 'Ubah gambarnya, lalu perkecil.', canRetry: false }
     case 'no-path':
+      if (drawing.value) {
+        return {
+          title: `Gambar ini terputus untuk ${modeName.value}`,
+          text: 'Banyak jalannya yang searah atau tidak boleh dibeloki. Geser sedikit gambarnya, atau pilih mode lain.',
+          canRetry: false,
+        }
+      }
       return {
         title: `Tidak ada jalur ${modeName.value} yang tersambung`,
         text: 'Di data OpenStreetMap, titik-titik ini tidak terhubung untuk mode itu. Geser salah satu titiknya di peta.',

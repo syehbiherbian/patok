@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import type { Page, Route } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { cityRoads, encodeTile } from '../city'
 
 interface Location { lat: number, lon: number, type: string }
 export interface RoutingCall { costing: string, costing_options?: Record<string, unknown>, locations: Location[] }
+export interface TraceCall { costing: string, shape: { lat: number, lon: number }[] }
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
 const MAP_ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap'
@@ -13,14 +15,20 @@ const json = (route: Route, body: unknown, status = 200) =>
 
 /**
  * Mengganti semua server luar, supaya tes tidak membebani server publik dan hasilnya selalu sama.
- * Valhalla tiruannya menghubungkan titik dengan garis lurus dan mencatat tiap permintaan.
+ * Valhalla tiruannya menghubungkan titik dengan garis lurus dan mencatat tiap permintaan. Petanya
+ * kosong, kecuali kalau `streets` diisi: di zoom 14 seluruh dunia jadi kota kotak-kotak.
  */
 export async function fakeServers(page: Page, options: {
   answer?: (call: RoutingCall) => { status: number, body: unknown }
   roads?: () => { status: number, body: unknown }
   resolve?: (shortLink: string) => { status: number, body: unknown }
+  trace?: (call: TraceCall) => { status: number, body: unknown }
+  /** false berarti petaknya sedang tidak bisa diunduh. */
+  streets?: () => boolean
 } = {}) {
   const calls: RoutingCall[] = []
+  const traceCalls: TraceCall[] = []
+  const placeCalls: string[] = []
   const roadCalls: { costing: string }[] = []
   const problems: string[] = []
   page.on('pageerror', error => problems.push(error.message))
@@ -31,14 +39,31 @@ export async function fakeServers(page: Page, options: {
     problems.push(`permintaan keluar yang tidak terduga: ${url.href}`)
     return route.abort()
   })
-  await page.route('https://tiles.openfreemap.org/**', route => route.request().url().endsWith('/planet')
-    ? json(route, { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: MAP_ATTRIBUTION })
-    : route.fulfill({ status: 200, contentType: 'application/x-protobuf', headers: CORS, body: '' }))
+  const city = options.streets && Buffer.from(encodeTile(cityRoads()))
+  await page.route('https://tiles.openfreemap.org/**', (route) => {
+    const url = route.request().url()
+    if (url.endsWith('/planet')) {
+      return json(route, { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: MAP_ATTRIBUTION })
+    }
+    if (options.streets?.() === false) return route.fulfill({ status: 503, headers: CORS })
+    const body = city && url.includes('/14/') ? city : ''
+    return route.fulfill({ status: 200, contentType: 'application/x-protobuf', headers: CORS, body })
+  })
+  await page.route('https://photon.komoot.io/**', (route) => {
+    placeCalls.push(new URL(route.request().url()).searchParams.get('q')!)
+    return json(route, { features: SOME_PLACES })
+  })
   await page.route('https://valhalla1.openstreetmap.de/**', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
     if (route.request().url().endsWith('/trace_attributes')) {
       roadCalls.push(route.request().postDataJSON())
       const { status, body } = options.roads?.() ?? { status: 200, body: SOME_ROADS }
+      return json(route, body, status)
+    }
+    if (route.request().url().endsWith('/trace_route')) {
+      const call = route.request().postDataJSON() as TraceCall
+      traceCalls.push(call)
+      const { status, body } = options.trace?.(call) ?? { status: 200, body: tracedRoute(call) }
       return json(route, body, status)
     }
     const call = route.request().postDataJSON() as RoutingCall
@@ -52,7 +77,7 @@ export async function fakeServers(page: Page, options: {
       return json(route, body, status)
     })
   }
-  return { calls, roadCalls, problems }
+  return { calls, traceCalls, roadCalls, placeCalls, problems }
 }
 
 const SOME_ROADS = {
@@ -61,6 +86,23 @@ const SOME_ROADS = {
     { length: 1.4, use: 'footway', road_class: 'service_other', surface: 'compacted' },
     { length: 0.032, use: 'cycleway', road_class: 'service_other', surface: 'paved' },
   ],
+}
+
+const SOME_PLACES = [
+  { geometry: { coordinates: [107.64, -6.89] }, properties: { name: 'Jawa Barat', country: 'Indonesia', extent: [106.37, -5.92, 108.85, -7.82] } },
+  { geometry: { coordinates: [107.609, -6.915] }, properties: { name: 'Bandung', state: 'Jawa Barat', country: 'Indonesia', extent: [107.55, -6.86, 107.67, -6.97] } },
+  { geometry: { coordinates: [107.6098, -6.9218] }, properties: { name: 'Alun-Alun Bandung', city: 'Bandung', state: 'Jawa Barat', country: 'Indonesia' } },
+]
+
+/** Server menerima garis dari gambar apa adanya, tanpa terputus. */
+export function tracedRoute({ shape }: TraceCall) {
+  return {
+    trip: {
+      legs: [{ shape: encodePolyline(shape), elevation: [10, 40], elevation_interval: 30 }],
+      summary: { length: 4.321, has_toll: false },
+      locations: [{ original_index: 0 }, { original_index: shape.length - 1 }],
+    },
+  }
 }
 
 export function straightRoute(call: RoutingCall, hasToll = false) {
@@ -137,4 +179,38 @@ export async function tipOf(page: Page, letter: string) {
 export async function middleOfLine(page: Page) {
   const [a, b] = [await tipOf(page, 'A'), await tipOf(page, 'B')]
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+}
+
+type Spot = [x: number, y: number]
+
+/** Menarik satu garis dengan jari di HP, atau dengan mouse di komputer. */
+export async function drag(page: Page, points: Spot[], isTouch: boolean) {
+  const [start, ...rest] = points
+  if (!isTouch) {
+    await page.mouse.move(...start!)
+    await page.mouse.down()
+    for (const point of rest) await page.mouse.move(...point)
+    await page.mouse.up()
+    return
+  }
+  const browser = await page.context().newCDPSession(page)
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', spots: Spot[]) =>
+    browser.send('Input.dispatchTouchEvent', { type, touchPoints: spots.map(([x, y], id) => ({ x, y, id })) })
+  await send('touchStart', [start!])
+  for (const point of rest) await send('touchMove', [point])
+  await send('touchEnd', [])
+}
+
+/** Dua jari sekaligus, dari posisi pertama ke posisi kedua. */
+export async function pinch(page: Page, from: [Spot, Spot], to: [Spot, Spot]) {
+  const browser = await page.context().newCDPSession(page)
+  const at = (share: number) => from.map(([x, y], id) => ({ x: x + (to[id]![0] - x) * share, y: y + (to[id]![1] - y) * share, id }))
+  await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0).slice(0, 1) })
+  await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+  for (let i = 1; i <= 10; i++) {
+    await browser.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / 10) })
+    // Petanya bergerak per frame, seperti saat dicubit jari sungguhan.
+    await page.waitForTimeout(16)
+  }
+  await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
 }

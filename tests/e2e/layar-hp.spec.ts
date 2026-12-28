@@ -22,7 +22,7 @@ test('jarak, pilihan mode, dan tombol unduh terlihat tanpa menggulir', async ({ 
   await expectAboveBar(page.getByRole('group', { name: 'Mode perjalanan' }), page.getByRole('button', { name: 'Unduh GPX' }))
 })
 
-for (const width of [360, 375, 393, 412]) {
+for (const width of [360, 375, 393, 412, 430]) {
   test(`isi halaman awal tidak melompat saat huruf dan gambarnya selesai dimuat, di layar selebar ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 })
     await fakeServers(page)

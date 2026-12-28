@@ -10,9 +10,9 @@ const TRACK_TYPE: Record<Mode, string> = {
 }
 
 /** Menulis GPX 1.1: titik utama sebagai waypoint, garis rute sebagai satu track. */
-export function buildGpx(route: Route, stops: Stop[]): string {
+export function buildGpx(route: Route, stops: Stop[], title = titleOf(stops)): string {
   const labels = labelStops(stops)
-  const name = escapeXml(`${shorten(labels[0] ?? '')} ke ${shorten(labels.at(-1) ?? '')} (${MODE_LABEL[route.mode].toLowerCase()})`)
+  const name = escapeXml(`${title} (${MODE_LABEL[route.mode].toLowerCase()})`)
 
   const waypoints = stops.flatMap((stop, i) => stop.via || !stop.pos
     ? []
@@ -42,7 +42,14 @@ export function buildGpx(route: Route, stops: Stop[]): string {
   ].join('\n')
 }
 
-export function gpxFileName(mode: Mode, stops: Stop[]): string {
+function titleOf(stops: Stop[]): string {
+  const labels = labelStops(stops)
+  return `${shorten(labels[0] ?? '')} ke ${shorten(labels.at(-1) ?? '')}`
+}
+
+/** `title` untuk rute dari gambar, yang tidak punya nama titik. */
+export function gpxFileName(mode: Mode, stops: Stop[], title = ''): string {
+  if (title) return `${slug(title) || 'gambar-rute'}-${mode}.gpx`
   const from = slug(stops[0]?.name ?? '') || 'titik-awal'
   const to = slug(stops.at(-1)?.name ?? '') || 'tujuan'
   return `${from}-ke-${to}-${mode}.gpx`

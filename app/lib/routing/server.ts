@@ -19,7 +19,7 @@ const PROFILES: Record<Mode, { costing: string, options?: Record<string, number>
 }
 
 /** Mengirim satu permintaan ke Valhalla dengan profil untuk mode ini. */
-export function askValhalla(path: 'route' | 'trace_attributes', mode: Mode, body: object, options: RoutingOptions) {
+export function askValhalla(path: 'route' | 'trace_route' | 'trace_attributes', mode: Mode, body: object, options: RoutingOptions) {
   const send = options.fetch ?? globalThis.fetch
   const profile = PROFILES[mode]
   return send(`${options.baseUrl.replace(/\/$/, '')}/${path}`, {

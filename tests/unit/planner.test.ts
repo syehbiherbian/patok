@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Drawing } from '~/lib/sketch/drawing'
 import type { Mode, RoadsResult, Route, RouteRequest, RouteResult } from '~/lib/types'
 import { createPlanner } from '~/lib/planner'
 import { PARIS_WALK, PERTH_NO_COORDS } from '../fixtures/links'
@@ -7,6 +8,7 @@ const NO_MODE = 'https://www.google.com/maps/dir/-6.1754,106.8272/-6.1352,106.81
 const WALK = `${NO_MODE}/data=!4m2!4m1!3e2`
 const ROADS: RoadsResult = { ok: true, roads: { kinds: [{ label: 'Jalan kecil', km: 1 }], surfaces: [] } }
 const TITIK = { lat: -6.156, lon: 106.817 }
+const HATI: Drawing = { strokes: [[{ x: 0, y: 0 }, { x: 100, y: 0 }]], isLoop: false, name: 'Hati' }
 
 function routeFor(request: RouteRequest): Route {
   return {
@@ -21,17 +23,20 @@ function routeFor(request: RouteRequest): Route {
 }
 
 /**
- * Planner sungguhan. Yang diganti hanya panggilan jaringannya: buka short link, hitung rute, dan data jalan.
+ * Planner sungguhan. Yang diganti hanya panggilan jaringannya: buka short link, hitung rute, ubah gambar
+ * jadi rute, dan data jalan.
  * `hold` menahan jawaban short link, untuk meniru jaringan yang lambat.
  */
 function setup(
   answer: (request: RouteRequest) => RouteResult | Promise<RouteResult> = r => ({ ok: true, route: routeFor(r) }),
   hold: () => Promise<void> = async () => {},
   roads: (route: Route) => RoadsResult | Promise<RoadsResult> = () => ROADS,
+  draw: (mode: Mode) => RouteResult | Promise<RouteResult> = mode => ({ ok: true, route: routeFor({ mode, stops: [{ pos: TITIK, via: false }] }) }),
 ) {
   const requests: RouteRequest[] = []
   const expanded: string[] = []
   const asked: Route[] = []
+  const drawn: { mode: Mode, drawing: Drawing }[] = []
   const planner = createPlanner({
     async expand(url) {
       expanded.push(url)
@@ -42,12 +47,16 @@ function setup(
       requests.push(request)
       return answer(request)
     },
+    async draw(mode, drawing) {
+      drawn.push({ mode, drawing })
+      return draw(mode)
+    },
     async roads(route) {
       asked.push(route)
       return roads(route)
     },
   })
-  return { planner, requests, expanded, asked }
+  return { planner, requests, expanded, asked, drawn }
 }
 
 const modes = (requests: RouteRequest[]) => requests.map(r => r.mode)
@@ -64,12 +73,12 @@ describe('mode perjalanan', () => {
   it('bertanya dulu kalau link tidak menyebut mode, tanpa menghitung apa pun', async () => {
     const { planner, requests } = setup()
     await planner.readText(NO_MODE)
-    expect(planner.linkWithoutMode.value?.modeIssue).toBe('missing')
+    expect(planner.question.value).toBe('missing')
     expect(planner.phase.value).toBe('start')
     expect(requests).toEqual([])
 
     await planner.chooseMode('sepeda')
-    expect(planner.linkWithoutMode.value).toBeNull()
+    expect(planner.question.value).toBeNull()
     expect(modes(requests)).toEqual(['sepeda'])
     expect(planner.phase.value).toBe('map')
   })
@@ -77,8 +86,8 @@ describe('mode perjalanan', () => {
   it('kembali ke keadaan semula kalau pertanyaan modenya ditutup', async () => {
     const { planner, requests } = setup()
     await planner.readText(NO_MODE)
-    planner.dropLinkWithoutMode()
-    expect(planner.linkWithoutMode.value).toBeNull()
+    planner.dropQuestion()
+    expect(planner.question.value).toBeNull()
     expect(planner.phase.value).toBe('start')
     expect(requests).toEqual([])
   })
@@ -90,7 +99,7 @@ describe('mode perjalanan', () => {
     const shown = { route: planner.route.value, stops: planner.stops.value }
 
     await planner.readText(NO_MODE)
-    planner.dropLinkWithoutMode()
+    planner.dropQuestion()
     expect({ route: planner.route.value, stops: planner.stops.value }).toEqual(shown)
     expect(planner.mode.value).toBe('jalan')
     expect(planner.canUndo.value).toBe(true)
@@ -339,7 +348,7 @@ describe('membaca link', () => {
     await planner.readText(WALK)
     await planner.readText(NO_MODE)
     planner.startOver()
-    expect(planner.linkWithoutMode.value).toBeNull()
+    expect(planner.question.value).toBeNull()
     expect(planner.phase.value).toBe('start')
     expect(planner.mode.value).toBeNull()
     expect(planner.route.value).toBeNull()
@@ -407,5 +416,106 @@ describe('data jalan', () => {
     const { planner, asked } = setup()
     await planner.loadRoads()
     expect(asked).toEqual([])
+  })
+})
+
+describe('rute dari gambar', () => {
+  /** Papan gambar yang terbuka dengan mode pilihan user. */
+  async function draw(mode: Mode, ...options: Parameters<typeof setup>) {
+    const result = setup(...options)
+    result.planner.startDrawing()
+    await result.planner.chooseMode(mode)
+    return result
+  }
+
+  it('menanyakan modenya dulu, tanpa pilihan bawaan', async () => {
+    const { planner, drawn } = setup()
+    planner.startDrawing()
+    expect(planner.question.value).toBe('new-drawing')
+    expect(planner.mode.value).toBeNull()
+    expect(planner.phase.value).toBe('start')
+    await planner.finishDrawing(HATI)
+    expect(drawn).toEqual([])
+  })
+
+  it('tetap di halaman yang sama kalau pertanyaannya ditutup', () => {
+    const { planner } = setup()
+    planner.startDrawing()
+    planner.dropQuestion()
+    expect(planner.question.value).toBeNull()
+    expect(planner.phase.value).toBe('start')
+  })
+
+  it.each<Mode>(['jalan', 'sepeda', 'motor', 'mobil'])('menghitung gambar dengan mode %s yang dipilih', async (mode) => {
+    const { planner, drawn, requests } = await draw(mode)
+    expect(planner.phase.value).toBe('draw')
+    await planner.finishDrawing(HATI)
+    expect(drawn).toEqual([{ mode, drawing: HATI }])
+    expect(planner.phase.value).toBe('map')
+    expect(planner.route.value?.mode).toBe(mode)
+    expect(requests).toEqual([])
+  })
+
+  it('menampilkan sebab gagalnya dan tidak mencoba mode lain', async () => {
+    const { planner, drawn } = await draw('motor', undefined, undefined, undefined, () => ({ ok: false, reason: 'no-path' }))
+    await planner.finishDrawing(HATI)
+    expect(planner.routeProblem.value?.reason).toBe('no-path')
+    expect(planner.route.value).toBeNull()
+    expect(drawn.map(call => call.mode)).toEqual(['motor'])
+  })
+
+  it('tidak menghitung apa pun saat modenya diganti di papan gambar', async () => {
+    const { planner, drawn } = await draw('jalan')
+    planner.askMode()
+    expect(planner.question.value).toBe('other-mode')
+    await planner.chooseMode('sepeda')
+    expect(planner.question.value).toBeNull()
+    expect(planner.phase.value).toBe('draw')
+    expect(planner.mode.value).toBe('sepeda')
+    expect(drawn).toEqual([])
+  })
+
+  it('menghitung ulang gambar yang sama saat modenya diganti setelah jadi rute', async () => {
+    const { planner, drawn } = await draw('jalan')
+    await planner.finishDrawing(HATI)
+    await planner.chooseMode('mobil')
+    expect(drawn.map(call => call.mode)).toEqual(['jalan', 'mobil'])
+    expect(planner.route.value?.mode).toBe('mobil')
+  })
+
+  it('membuang rutenya saat gambarnya dibuka lagi', async () => {
+    const { planner } = await draw('jalan')
+    await planner.finishDrawing(HATI)
+    planner.editDrawing()
+    expect(planner.phase.value).toBe('draw')
+    expect(planner.route.value).toBeNull()
+    expect(planner.canDownload.value).toBe(false)
+    expect(planner.mode.value).toBe('jalan')
+  })
+
+  it('mengabaikan jawaban yang datang setelah gambarnya dibuka lagi', async () => {
+    let reply = (_: RouteResult) => {}
+    const { planner } = await draw('jalan', undefined, undefined, undefined, () => new Promise(resolve => reply = resolve))
+    const waiting = planner.finishDrawing(HATI)
+    planner.editDrawing()
+    reply({ ok: true, route: routeFor({ mode: 'jalan', stops: [{ pos: TITIK, via: false }] }) })
+    await waiting
+    expect(planner.route.value).toBeNull()
+    expect(planner.isRouting.value).toBe(false)
+  })
+
+  it('tidak menerima gambar kosong', async () => {
+    const { planner, drawn } = await draw('jalan')
+    await planner.finishDrawing({ strokes: [], isLoop: false, name: '' })
+    expect(planner.phase.value).toBe('draw')
+    expect(drawn).toEqual([])
+  })
+
+  it('melepas gambarnya saat link baru dibaca', async () => {
+    const { planner } = await draw('jalan')
+    await planner.finishDrawing(HATI)
+    await planner.readText(PARIS_WALK)
+    expect(planner.drawing.value).toBeNull()
+    expect(planner.stops.value.length).toBeGreaterThan(1)
   })
 })

@@ -19,7 +19,7 @@ export function stopLetters(stops: Stop[]): (string | null)[] {
   return stops.map(stop => stop.via ? null : String.fromCharCode(65 + count++))
 }
 
-const INDONESIA = { center: { lat: -2.5, lon: 118 }, zoom: 4 }
+export const INDONESIA = { center: { lat: -2.5, lon: 118 }, zoom: 4 }
 
 /** Bagian peta yang dibuka saat user harus menentukan sendiri lokasi titik ke-`index`. */
 export function whereToLook(index: number, stops: Stop[], view: LatLon | null): { center: LatLon, zoom: number } {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { Planner } from '~/lib/planner'
+import exampleDrawing from '~/assets/contoh-gambar.svg'
 import exampleMap from '~/assets/contoh-rute.svg'
 
 const props = defineProps<{ planner: Planner }>()
-const { readText } = props.planner
+const { readText, startDrawing } = props.planner
 
 // Titiknya tertulis lengkap di link ini, jadi contohnya tidak bergantung pada server Google.
 const EXAMPLE = 'https://www.google.com/maps/dir/Monumen+Nasional/Museum+Fatahillah/data=!4m14!4m13!1m5!1m1!1s0x0:0x0!2m2!1d106.8272!2d-6.1754!1m5!1m1!1s0x0:0x0!2m2!1d106.8133!2d-6.1352!3e2'
@@ -22,6 +23,18 @@ const EXAMPLE = 'https://www.google.com/maps/dir/Monumen+Nasional/Museum+Fatahil
           Jalan kaki tetap jalan kaki, motor tetap motor. Modenya tidak pernah diganti <span class="whitespace-nowrap">diam-diam</span>.
         </p>
         <LinkForm :planner class="mt-7 max-w-2xl" />
+        <button
+          type="button"
+          class="pressable mt-7 grid w-full max-w-2xl grid-cols-[1fr_46%] bg-white text-left sm:grid-cols-[1fr_17rem]"
+          @click="startDrawing"
+        >
+          <span class="flex flex-col gap-1 p-4 lg:p-5">
+            <span class="font-display text-xl leading-tight text-balance">Gambar rute sendiri</span>
+            <span class="mt-1 leading-snug">Dino ini rute jalan kaki 9 km di Jogja. Gambar apa pun bisa.</span>
+            <span class="mt-auto pt-3 font-semibold underline underline-offset-3 min-[22.5rem]:whitespace-nowrap">Mulai menggambar</span>
+          </span>
+          <img :src="exampleDrawing" width="800" height="1040" alt="" class="size-full min-h-56 border-l-2 border-ink object-cover sm:aspect-5/4">
+        </button>
       </div>
 
       <button
@@ -33,7 +46,7 @@ const EXAMPLE = 'https://www.google.com/maps/dir/Monumen+Nasional/Museum+Fatahil
           <span class="leading-snug">Belum punya link?</span>
           <span class="font-display text-xl leading-tight text-balance">Monas ke Kota Tua</span>
           <span class="mt-2 flex items-center gap-1.5"><ModeIcon mode="jalan" /> Jalan kaki</span>
-          <span class="mt-auto pt-3 font-semibold underline underline-offset-3">Coba rute contoh</span>
+          <span class="mt-auto pt-3 font-semibold underline underline-offset-3 min-[22.5rem]:whitespace-nowrap">Coba rute contoh</span>
         </span>
         <img :src="exampleMap" width="800" height="1040" alt="" class="size-full min-h-52 border-l-2 border-ink object-cover lg:border-t-2 lg:border-l-0">
       </button>

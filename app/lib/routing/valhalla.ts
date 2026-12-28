@@ -1,4 +1,4 @@
-import type { Mode, Route, RouteRequest, RouteResult, TrackPoint } from '../types'
+import type { Mode, Route, RouteFailure, RouteRequest, RouteResult, TrackPoint } from '../types'
 import type { RoutingOptions } from './server'
 import { climbMeters, elevationAlong } from './elevation'
 import { decodePolyline } from './polyline'
@@ -10,12 +10,12 @@ interface ValhallaLeg {
   elevation_interval?: number
 }
 
-interface ValhallaTrip {
+export interface ValhallaTrip {
   legs: ValhallaLeg[]
   summary: { length: number, has_toll: boolean }
 }
 
-const ELEVATION_INTERVAL_M = 30
+export const ELEVATION_INTERVAL_M = 30
 
 /**
  * Menghitung rute dengan mode yang diminta. Kalau gagal, sebabnya dikembalikan apa adanya.
@@ -45,7 +45,7 @@ export async function fetchRoute(request: RouteRequest, options: RoutingOptions)
   }
 }
 
-function toRoute(mode: Mode, trip: ValhallaTrip): Route {
+export function toRoute(mode: Mode, trip: ValhallaTrip): Route {
   const line: TrackPoint[] = []
   const legEnds: number[] = []
   for (const leg of trip.legs) {
@@ -70,7 +70,7 @@ function toRoute(mode: Mode, trip: ValhallaTrip): Route {
 }
 
 // Daftar kode: https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#internal-error-codes-and-conditions
-function toProblem(answer: { error_code?: number, error?: string }): RouteResult {
+export function toProblem(answer: { error_code?: number, error?: string }): RouteFailure {
   // Batas server hanya tertulis di teksnya, misalnya "Exceeded max locations: 10".
   const limit = Number(/\d+/.exec(answer.error ?? '')?.[0]) || undefined
   switch (answer.error_code) {
@@ -80,6 +80,9 @@ function toProblem(answer: { error_code?: number, error?: string }): RouteResult
       return { ok: false, reason: 'too-far', limitKm: limit && limit / 1000 }
     case 170:
     case 442:
+    // Dua yang terakhir untuk garis dari gambar, yang dicocokkan dengan jalan.
+    case 443:
+    case 444:
       return { ok: false, reason: 'no-path' }
     case 171:
       return { ok: false, reason: 'no-road-nearby' }

@@ -61,6 +61,13 @@ describe('buildGpx', () => {
     expect(gpx).toContain(`ke Museum Fatahillah (${label})</name>`)
   })
 
+  it('rute dari gambar tidak punya titik bernama, jadi namanya dari gambarnya', () => {
+    const gpx = buildGpx({ ...ROUTE, legEnds: [2] }, [], 'Kucing')
+    expect(() => validate(gpx)).not.toThrow()
+    expect(gpx.match(/<name>.*<\/name>/g)).toEqual(['<name>Kucing (jalan kaki)</name>', '<name>Kucing (jalan kaki)</name>'])
+    expect(gpx).not.toContain('<wpt')
+  })
+
   it('menulis setiap titik garis dengan koordinat dan elevasinya', () => {
     const points = buildGpx(ROUTE, STOPS).match(/<trkpt.*?(?:\/>|<\/trkpt>)/g)
     expect(points).toEqual([
@@ -90,5 +97,13 @@ describe('gpxFileName', () => {
     ['membatasi nama yang sangat panjang', ['a'.repeat(60), 'Monas'], `${'a'.repeat(40)}-ke-monas-jalan.gpx`],
   ])('%s', (_, names, expected) => {
     expect(gpxFileName('jalan', [stop(names[0]!), stop('', true), stop(names[1]!)])).toBe(expected)
+  })
+
+  it.each([
+    ['Kucing', 'kucing-jalan.gpx'],
+    ['HALO ♥ 7', 'halo-7-jalan.gpx'],
+    ['♥', 'gambar-rute-jalan.gpx'],
+  ])('rute dari gambar memakai nama gambarnya: %s', (title, expected) => {
+    expect(gpxFileName('jalan', [], title)).toBe(expected)
   })
 })

@@ -24,19 +24,7 @@ const reason = stop.guess
     ? 'Lokasi persisnya tidak ada di link ini.'
     : `Link ini tidak menyebut ${role}nya.`
 
-const location = ref<'idle' | 'waiting' | 'failed'>('idle')
-
-function findMe() {
-  location.value = 'waiting'
-  navigator.geolocation.getCurrentPosition(
-    ({ coords }) => {
-      location.value = 'idle'
-      emit('goTo', { lat: coords.latitude, lon: coords.longitude })
-    },
-    () => location.value = 'failed',
-    { enableHighAccuracy: true, timeout: 10_000 },
-  )
-}
+const { state: location, find } = useMyLocation()
 </script>
 
 <template>
@@ -47,7 +35,7 @@ function findMe() {
       <p class="leading-normal">
         Geser peta sampai ujung bawah patok {{ letter }} tepat di tempatnya. {{ reason }}
       </p>
-      <button type="button" class="btn-side" @click="findMe">
+      <button type="button" class="btn-side" @click="find(pos => emit('goTo', pos))">
         <SvgIcon :path="mdiCrosshairsGps" />
         {{ location === 'waiting' ? 'Mencari lokasi' : 'Ke lokasi saya' }}
       </button>

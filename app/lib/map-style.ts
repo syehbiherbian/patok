@@ -2,7 +2,7 @@ import type { ExpressionSpecification, FilterSpecification, StyleSpecification }
 
 const TILES = 'https://tiles.openfreemap.org'
 
-const INK = '#0a0a0a'
+export const INK = '#0a0a0a'
 const LAND = '#fffbf0'
 const GREEN = '#def3cf'
 const WATER = '#c4e8f7'
@@ -60,7 +60,8 @@ export function mapStyle(): StyleSpecification {
     glyphs: `${TILES}/fonts/{fontstack}/{range}.pbf`,
     sources: {
       base: { type: 'vector', url: `${TILES}/planet` },
-      route: { type: 'geojson', data: NOTHING },
+      // `lineMetrics` untuk menggambar garisnya sedikit demi sedikit.
+      route: { type: 'geojson', data: NOTHING, lineMetrics: true },
       draft: { type: 'geojson', data: NOTHING },
     },
     layers: [

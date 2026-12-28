@@ -4,6 +4,8 @@
 
 Mengubah link rute Google Maps jadi file GPX tanpa mengubah mode perjalanannya. Jalan kaki tetap jalan kaki, motor tetap motor.
 
+Rutenya juga bisa digambar sendiri. Coretan bebas, bentuk siap pakai, dan tulisan dicarikan jalan yang mengikutinya.
+
 ## Menjalankan
 
 Butuh Node 22 (minimal 22.22.3) atau 24 (minimal 24.15).
@@ -21,6 +23,8 @@ Untuk mencobanya di HP yang satu Wi-Fi, jalankan `npm run dev -- --host`, lalu b
 
 Link Google Maps hanya menyimpan titik dan mode, bukan bentuk garisnya. Situs ini membaca keduanya, lalu menghitung ulang rutenya di data OpenStreetMap lewat Valhalla. Garisnya bisa sedikit berbeda dari Google, dan bisa digeser di peta sebelum diunduh.
 
+Untuk rute yang digambar, situs mengambil data jalan dari petak peta, mencari jalur yang paling mirip dengan gambarnya di browser, lalu memeriksanya di Valhalla. `/#gambar` langsung membuka papan gambarnya.
+
 Tiga aturan ini tidak boleh dilanggar, dan masing-masing dijaga oleh tes:
 
 1. Mode di GPX selalu sama dengan mode di link, atau dengan mode yang dipilih user sendiri.
@@ -33,12 +37,15 @@ Tiga aturan ini tidak boleh dilanggar, dan masing-masing dijaga oleh tes:
 | Menghitung rute | `app/lib/routing/` |
 | Tipe dan permukaan jalan | `app/lib/routing/roads.ts` |
 | Grafik elevasi | `app/lib/profile.ts`, `app/components/ElevationChart.vue` |
+| Mencocokkan gambar dengan jalan | `app/lib/sketch/` |
+| Papan gambar | `app/components/Sketch*.vue`, `app/lib/sketch/board.ts` |
+| Mencari nama tempat | `app/lib/places.ts` |
 | Menulis GPX | `app/lib/gpx/build.ts` |
 | Alur dari link sampai rute, termasuk tiga aturan di atas | `app/lib/planner.ts` |
 | Membuka short link | `server/api/resolve.post.ts` |
 | Judul, deskripsi, dan gambar untuk mesin pencari dan link yang dibagikan | `app/composables/useSiteMeta.ts` |
 
-Rancangan lengkap dan alasannya, termasuk yang belum teruji, ada di [docs/superpowers/specs](docs/superpowers/specs/2026-12-28-gmaps-to-gpx-design.md).
+Rancangan lengkap dan alasannya, termasuk yang belum teruji, ada di [docs/superpowers/specs](docs/superpowers/specs/2026-12-28-gmaps-to-gpx-design.md). Menggambar rute punya [rancangan sendiri](docs/superpowers/specs/2026-12-28-gambar-rute-design.md).
 
 ## Pengaturan
 
@@ -56,7 +63,7 @@ Salin `.env.example` ke `.env`. Untuk development, semuanya boleh dibiarkan.
 ```bash
 npm test            # logika, beberapa detik
 npm run typecheck
-npm run test:e2e    # alur di browser, sekitar satu menit
+npm run test:e2e    # alur di browser, sekitar dua menit
 ```
 
 - `npm test` memeriksa GPX terhadap skema resmi dengan `xmllint`. Alat ini sudah ada di macOS. Di Debian dan Ubuntu, pasang `libxml2-utils`.
@@ -72,7 +79,7 @@ Server publik FOSSGIS cukup untuk dipakai sendiri dan teman. Batasnya:
 
 - Paling banyak 10 titik per rute, termasuk titik awal, tujuan, dan titik geser.
 - Jalan kaki sampai 100 km, sepeda sampai 150 km.
-- Rata-rata 10 permintaan per menit untuk seluruh pengunjung situs. Tiap geseran garis adalah satu permintaan, begitu juga tiap kali tipe jalan dibuka.
+- Rata-rata 10 permintaan per menit untuk seluruh pengunjung situs. Tiap geseran garis adalah satu permintaan, begitu juga tiap kali tipe jalan dibuka. Rute dari gambar butuh satu sampai tiga permintaan, dan menggambarnya sendiri tidak memakai server ini.
 - Tidak untuk situs yang ramai, dan tidak boleh jadi bagian utama layanan komersial. [Aturan lengkapnya](https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/).
 
 Di server Valhalla sendiri, batas-batas itu bisa diatur. Di situs ini cukup ganti `NUXT_PUBLIC_ROUTING_URL`.

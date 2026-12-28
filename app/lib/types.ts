@@ -57,11 +57,14 @@ export interface Route {
   legEnds: number[]
 }
 
-export type RouteResult
-  = | { ok: true, route: Route }
-    | { ok: false, reason: 'too-far', limitKm?: number }
+export type RouteFailure
+  = | { ok: false, reason: 'too-far', limitKm?: number }
     | { ok: false, reason: 'too-many-stops', maxStops?: number }
     | { ok: false, reason: 'no-path' | 'no-road-nearby' | 'rate-limited' | 'network' }
+    /** Hanya untuk gambar: jalannya terlalu jarang untuk bentuknya, atau gambarnya terlalu besar. */
+    | { ok: false, reason: 'no-roads' | 'too-big' }
+
+export type RouteResult = { ok: true, route: Route } | RouteFailure
 
 export interface RoadShare {
   label: string

@@ -1,17 +1,27 @@
 <script setup lang="ts">
 import type { GeoJSONSource, MapMouseEvent } from 'maplibre-gl'
-import type { LatLon, Route, Stop } from '~/lib/types'
+import type { Board } from '~/lib/sketch/board'
+import type { Box } from '~/lib/sketch/drawing'
+import type { Tool } from '~/lib/sketch/tools'
+import type { LatLon, Mode, Route, Stop } from '~/lib/types'
 import { LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { nearestOnRoute } from '~/lib/geo'
-import { mapStyle } from '~/lib/map-style'
+import { INK, mapStyle } from '~/lib/map-style'
 import { MODE_COLOR } from '~/lib/modes'
-import { labelStops, stopLetters } from '~/lib/stops'
+import { boxOf } from '~/lib/sketch/drawing'
+import { toLatLon as fromPlane, toPlane } from '~/lib/sketch/plane'
+import { INDONESIA, labelStops, stopLetters } from '~/lib/stops'
 import { StopPost } from '#components'
 import { h, render } from 'vue'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 const PADDING = { top: 60, right: 48, bottom: 40, left: 48 }
+/** Di papan gambar, kotak pengaturnya tidak boleh tertutup tombol di kiri dan kanan atau atribusi di bawah. */
+const BOARD_PADDING = { top: 26, right: 72, bottom: 72, left: 72 }
+/** Rute dari gambar yang sudah jadi, dengan satu penanda di tempat mulainya. */
+const DRAWN_PADDING = { top: 52, right: 40, bottom: 34, left: 28 }
+const REVEAL_MS = 1100
 
 const props = defineProps<{
   route: Route | null
@@ -21,6 +31,11 @@ const props = defineProps<{
   placing: { letter: string, center: LatLon, zoom: number } | null
   /** Titik yang sedang ditunjuk di grafik elevasi. */
   position: LatLon | null
+  mode: Mode | null
+  /** Papan gambar, kalau rutenya berasal dari gambar. Garisnya tidak bisa digeser. */
+  board: Board | null
+  /** Alat yang sedang dipakai di papan gambar. null di luar papan gambar. */
+  tool: Tool | null
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +49,8 @@ const isUnsupported = ref(false)
 
 // Objek MapLibre sengaja tidak reaktif: Vue tidak perlu, dan tidak boleh, membungkusnya.
 let map: MapLibreMap | undefined
+/** Sama dengan `map`, untuk lapisan gambar yang baru dipasang setelah petanya ada. */
+const readyMap = shallowRef<MapLibreMap>()
 let markers: Marker[] = []
 let grip: Marker | undefined
 let positionMarker: Marker | undefined
@@ -46,8 +63,14 @@ const toLngLat = ({ lat, lon }: LatLon): [number, number] => [lon, lat]
 
 defineExpose({
   zoom,
+  /** Bagian peta yang tidak tertutup apa pun, di bidang gambar. */
+  view: clearView,
   center: () => toLatLon(map!.getCenter()),
-  goTo: (pos: LatLon) => map?.flyTo({ center: toLngLat(pos), zoom: 16 }),
+  goTo: (pos: LatLon, zoom = 16) => map?.flyTo({ center: toLngLat(pos), zoom, duration: 1400 }),
+  goToArea: ([west, north, east, south]: [number, number, number, number]) =>
+    map?.fitBounds([west, south, east, north], { padding: PADDING, duration: 1400 }),
+  /** Menggeser kamera kalau ada bagian gambar yang tidak terlihat. */
+  showSketch,
 })
 
 onMounted(() => {
@@ -85,17 +108,51 @@ onMounted(() => {
   addGrip(map)
   addPositionMarker(map)
   drawMarkers()
+  readyMap.value = markRaw(map)
 })
 
-onBeforeUnmount(() => map?.remove())
+onBeforeUnmount(() => {
+  readyMap.value = undefined
+  map?.remove()
+})
+
+/** Di papan gambar, yang terlihat adalah rute hasil pencocokan. Selama server menghitung, rute itu diredupkan. */
+const line = computed((): LatLon[] => {
+  if (props.route && !props.tool) return props.route.line
+  return props.tool || props.isRouting ? props.board?.route.value ?? [] : []
+})
 
 watch(() => props.route, (route, previous) => {
-  drawRoute()
   // Setelah itu kameranya dibiarkan, karena user mungkin sedang mengedit dari dekat.
-  if (route && !previous) fit(route.line)
+  if (!route || previous) return
+  fit(route.line)
+  if (props.board) reveal(MODE_COLOR[route.mode])
 })
-watch(() => props.isRouting, drawRoute)
+watch([line, () => props.isRouting, () => props.mode], drawRoute)
 watch(() => props.stops, drawMarkers)
+// Kembali dari rute yang sudah jadi, atau gambarnya mau diatur padahal sebagian ada di luar layar.
+watch(() => props.tool, async (tool, previous) => {
+  if (!tool || !props.board) return
+  await nextTick()
+  map?.resize()
+  if (previous) showSketch()
+  else fit(cornersOf(props.board))
+})
+
+function clearView(): Box {
+  const { clientWidth, clientHeight } = map!.getContainer()
+  const { top, right, bottom, left } = BOARD_PADDING
+  const [start, end] = [map!.unproject([left, top]), map!.unproject([clientWidth - right, clientHeight - bottom])]
+  const [a, b] = [toPlane(toLatLon(start)), toPlane(toLatLon(end))]
+  return { left: a.x, top: a.y, right: b.x, bottom: b.y }
+}
+
+function showSketch() {
+  if (!map || !props.board || props.board.isEmpty.value) return
+  const view = clearView()
+  const { left, top, right, bottom } = boxOf(props.board.drawing.value.strokes)
+  if (left < view.left || top < view.top || right > view.right || bottom > view.bottom) fit(cornersOf(props.board))
+}
 watch(() => props.position, (position) => {
   if (position) positionMarker?.setLngLat(toLngLat(position))
   if (positionMarker) positionMarker.getElement().hidden = !position
@@ -107,16 +164,26 @@ watch(() => props.placing, (placing) => {
 
 function startingCamera() {
   if (props.placing) return { center: toLngLat(props.placing.center), zoom: props.placing.zoom }
-  const known = props.route?.line ?? props.stops.flatMap(stop => stop.pos ?? [])
-  return { bounds: boundsOf(known), fitBoundsOptions: { padding: PADDING, maxZoom: 16 } }
+  const known = props.route?.line ?? (props.board ? cornersOf(props.board) : props.stops.flatMap(stop => stop.pos ?? []))
+  if (known.length === 0) return { center: toLngLat(INDONESIA.center), zoom: INDONESIA.zoom }
+  return { bounds: boundsOf(known), fitBoundsOptions: { padding: padding(), maxZoom: 16 } }
 }
+
+function cornersOf({ drawing, isEmpty }: Board): LatLon[] {
+  if (isEmpty.value) return []
+  const { left, top, right, bottom } = boxOf(drawing.value.strokes)
+  return [fromPlane({ x: left, y: top }), fromPlane({ x: right, y: bottom })]
+}
+
+const padding = () => props.tool ? BOARD_PADDING : props.board ? DRAWN_PADDING : PADDING
 
 function boundsOf(points: LatLon[]) {
   return points.reduce((bounds, point) => bounds.extend(toLngLat(point)), new LngLatBounds())
 }
 
 function fit(points: LatLon[]) {
-  map?.fitBounds(boundsOf(points), { padding: PADDING, maxZoom: 16, duration: 700 })
+  if (points.length === 0) return
+  map?.fitBounds(boundsOf(points), { padding: padding(), maxZoom: 16, duration: 700 })
 }
 
 function setLine(source: 'route' | 'draft', points: LatLon[], color = '') {
@@ -137,10 +204,32 @@ function drawRoute() {
   hideGrip()
   if (!isStyleReady) return
   // Warnanya mengikuti rute yang digambar, bukan mode yang baru dipilih dan belum selesai dihitung.
-  setLine('route', props.route?.line ?? [], props.route ? MODE_COLOR[props.route.mode] : '')
+  const mode = props.tool ? props.mode : props.route?.mode ?? props.mode
+  setLine('route', line.value, mode ? MODE_COLOR[mode] : '')
   const opacity = props.isRouting ? 0.35 : 1
   map!.setPaintProperty('route', 'line-opacity', opacity)
   map!.setPaintProperty('route-edge', 'line-opacity', opacity)
+}
+
+/** Menggambar garisnya dari titik mulai sampai selesai, supaya arah jalannya terlihat. */
+function reveal(color: string) {
+  if (!isStyleReady || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const start = performance.now()
+  const paint = (share: number | null) => {
+    for (const [layer, ink] of [['route', color], ['route-edge', INK]] as const) {
+      map!.setPaintProperty(layer, 'line-gradient', share === null ? undefined : ['step', ['line-progress'], ink, share, 'transparent'])
+    }
+  }
+  const frame = (now: number) => {
+    // Halamannya bisa saja sudah berganti, atau rutenya dihitung ulang.
+    if (!readyMap.value) return
+    const share = (now - start) / REVEAL_MS
+    if (share >= 1 || !props.route) return paint(null)
+    paint(Math.max(0.001, 1 - (1 - share) ** 2))
+    requestAnimationFrame(frame)
+  }
+  paint(0.001)
+  requestAnimationFrame(frame)
 }
 
 function drawMarkers() {
@@ -153,7 +242,7 @@ function drawMarkers() {
     const marker = new Marker({
       element: createMarkerElement(letters[i] ?? null, labels[i]!),
       anchor: stop.via ? 'center' : 'bottom',
-      draggable: props.placing === null,
+      draggable: props.placing === null && !props.board,
     })
     watchDrag(marker, i - 1, i + 1, pos => emit('moveStop', i, pos))
     return marker.setLngLat(toLngLat(stop.pos)).addTo(map!)
@@ -229,7 +318,7 @@ function addPositionMarker(map: MapLibreMap) {
 function followLine(event: MapMouseEvent) {
   if (isDragging) return
   const isOverStop = (event.originalEvent.target as Element).closest('[data-stop]') !== null
-  const canEdit = isStyleReady && props.route && !props.isRouting && !props.placing && !isOverStop
+  const canEdit = isStyleReady && props.route && !props.board && !props.isRouting && !props.placing && !isOverStop
   if (!canEdit || map!.queryRenderedFeatures(event.point, { layers: ['route-grip'] }).length === 0) {
     return hideGrip()
   }
@@ -249,8 +338,9 @@ function hideGrip() {
 </script>
 
 <template>
-  <div class="relative isolate overflow-hidden" @pointerleave="onPointerLeave">
+  <div class="relative isolate overflow-hidden" :class="{ 'has-post': tool }" @pointerleave="onPointerLeave">
     <div ref="box" class="size-full" />
+    <SketchLayer v-if="readyMap && board" :map="readyMap" :board :tool />
 
     <div v-if="placing" class="stop-marker pointer-events-none absolute bottom-1/2 left-1/2 -translate-x-1/2" data-pin>
       <StopPost :letter="placing.letter" />
@@ -332,6 +422,14 @@ function hideGrip() {
 
 .maplibregl-map .maplibregl-ctrl-group button + button {
   border-top: 2px solid var(--color-ink);
+}
+
+/* Di HP, patok kilometer papan gambar berdiri di pojok kiri bawah peta. */
+@media (width < 64rem) {
+  .has-post .maplibregl-ctrl-bottom-right {
+    max-width: calc(100% - 8rem);
+    text-align: right;
+  }
 }
 
 .maplibregl-map .maplibregl-ctrl-attrib {
