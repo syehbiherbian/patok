@@ -4,6 +4,8 @@ import { distanceMeters } from './geo'
 export interface ProfilePoint extends LatLon {
   km: number
   ele: number
+  /** Kemiringan dalam persen. Negatif berarti turun. */
+  slope: number
 }
 
 export interface ElevationProfile {
@@ -17,6 +19,8 @@ export interface ElevationProfile {
 const STEPS = 160
 // Data ketinggian ikut menghitung bangunan dan pohon. Rata-rata sepanjang ini meredam lonjakannya.
 const SMOOTHING_M = 150
+// Kemiringan diukur sejauh ini ke depan dan ke belakang. Lebih pendek dari ini, deraunya ikut terbaca.
+const SLOPE_REACH_M = 150
 // Jalan datar harus tampak datar, jadi grafiknya tidak pernah diperbesar melewati rentang ini.
 const MIN_RANGE_M = 50
 
@@ -54,11 +58,17 @@ export function elevationProfile(line: TrackPoint[], distanceKm: number): Elevat
 
   const spacing = (last - first) / STEPS
   const reach = Math.max(spacing, SMOOTHING_M) / 2
-  const points = Array.from({ length: STEPS + 1 }, (_, i) => {
+  const smooth = Array.from({ length: STEPS + 1 }, (_, i) => {
     const meters = first + i * spacing
     const nearby = [-1, -0.5, 0, 0.5, 1].map(share => at(meters + share * reach).ele)
     const { lat, lon } = at(meters)
     return { lat, lon, km: meters / travelled * distanceKm, ele: nearby.reduce((sum, ele) => sum + ele, 0) / nearby.length }
+  })
+  const span = Math.max(1, Math.round(SLOPE_REACH_M / spacing))
+  const points = smooth.map((point, i) => {
+    const before = Math.max(i - span, 0)
+    const after = Math.min(i + span, STEPS)
+    return { ...point, slope: (smooth[after]!.ele - smooth[before]!.ele) / ((after - before) * spacing) * 100 }
   })
   const heights = points.map(point => point.ele)
   const floor = Math.min(...heights)

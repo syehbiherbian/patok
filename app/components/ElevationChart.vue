@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { LatLon, Route } from '~/lib/types'
-import { formatAltitude, formatClimb, formatKm } from '~/lib/format'
-import { MODE_COLOR } from '~/lib/modes'
+import { slopeClass, SLOPES } from '~/lib/chart-colors'
+import { formatAltitude, formatClimb, formatKm, formatSlope } from '~/lib/format'
 import { elevationProfile } from '~/lib/profile'
 
 const props = defineProps<{ route: Route }>()
@@ -23,6 +23,22 @@ function depth(ele: number) {
 
 const outline = computed(() => profile.value!.points.map((point, i) => `${i},${depth(point.ele).toFixed(2)}`).join(' '))
 
+/** Potongan grafik yang kemiringannya sekelas, digambar sebagai satu bidang. */
+const areas = computed(() => {
+  const { points } = profile.value!
+  const list: { color: string, from: number, to: number }[] = []
+  for (let i = 0; i + 1 < points.length; i++) {
+    const { color } = slopeClass((points[i]!.slope + points[i + 1]!.slope) / 2)
+    const last = list.at(-1)
+    if (last?.color === color) last.to = i + 1
+    else list.push({ color, from: i, to: i + 1 })
+  }
+  return list.map(({ color, from, to }) => ({
+    color,
+    shape: `${from},100 ${points.slice(from, to + 1).map((point, i) => `${from + i},${depth(point.ele).toFixed(2)}`).join(' ')} ${to},100`,
+  }))
+})
+
 const plot = useTemplateRef<HTMLElement>('plot')
 function follow(event: PointerEvent) {
   const { clientLeft: border, clientWidth: width } = plot.value!
@@ -38,13 +54,18 @@ function leave(event: PointerEvent) {
 
 const spoken = computed(() => {
   const point = active.value ?? profile.value!.points[0]!
-  return `${formatKm(point.km)} km, ketinggian sekitar ${formatAltitude(point.ele)} m`
+  return `${formatKm(point.km)} km, ketinggian sekitar ${formatAltitude(point.ele)} m, ${formatSlope(point.slope).toLowerCase()}`
 })
 </script>
 
 <template>
   <section v-if="profile">
-    <h2 class="text-lg">Elevasi</h2>
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="text-lg">Elevasi</h2>
+      <span v-if="active" class="border-2 border-ink px-2 text-sm leading-5 font-semibold tabular-nums" :style="{ background: slopeClass(active.slope).color }">
+        {{ formatSlope(active.slope) }}
+      </span>
+    </div>
     <p class="mt-1 leading-normal">
       <template v-if="active">Ketinggian sekitar {{ formatAltitude(active.ele) }} m <span class="whitespace-nowrap">di km {{ formatKm(active.km) }}</span></template>
       <template v-else>Naik {{ formatClimb(route.ascentM ?? 0) }} m, turun {{ formatClimb(route.descentM ?? 0) }} m</template>
@@ -64,7 +85,7 @@ const spoken = computed(() => {
         @pointerleave="leave"
       >
         <svg class="absolute inset-0 size-full" :viewBox="`0 0 ${lastStep} 100`" preserveAspectRatio="none" aria-hidden="true">
-          <polygon :points="`0,100 ${outline} ${lastStep},100`" :fill="MODE_COLOR[route.mode]" />
+          <polygon v-for="(area, i) in areas" :key="i" :points="area.shape" :fill="area.color" shape-rendering="crispEdges" />
           <polyline :points="outline" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
         </svg>
         <template v-if="active && step !== null">
@@ -92,5 +113,10 @@ const spoken = computed(() => {
         <span>{{ formatKm(profile.points.at(-1)!.km) }} km</span>
       </div>
     </div>
+    <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm leading-tight" aria-label="Arti warna kemiringan">
+      <li v-for="slope in SLOPES" :key="slope.label" class="flex items-center gap-1.5">
+        <span class="size-3.5 border-2 border-ink" :style="{ background: slope.color }" aria-hidden="true" />{{ slope.label }}
+      </li>
+    </ul>
   </section>
 </template>

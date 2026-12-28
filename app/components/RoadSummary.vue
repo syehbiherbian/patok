@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Planner } from '~/lib/planner'
 import type { RoadShare } from '~/lib/types'
+import { ROAD_COLOR } from '~/lib/chart-colors'
 import { formatKm, formatShare } from '~/lib/format'
 
 const props = defineProps<{ planner: Planner }>()
@@ -49,7 +50,7 @@ async function load() {
               <span class="w-11 shrink-0 text-right font-semibold">{{ formatShare(row.share) }}</span>
             </div>
             <div class="mt-1 h-3 border-2 border-ink bg-white" aria-hidden="true">
-              <div class="h-full bg-(--mode)" :class="{ 'border-r-2 border-ink': row.share < 0.99 }" :style="{ width: `${row.share * 100}%` }" />
+              <div class="h-full" :class="{ 'border-r-2 border-ink': row.share < 0.99 }" :style="{ width: `${row.share * 100}%`, background: ROAD_COLOR[row.label] }" />
             </div>
           </li>
         </ul>

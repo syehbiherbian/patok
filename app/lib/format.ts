@@ -13,6 +13,12 @@ export function formatAltitude(meters: number): string {
   return Math.round(meters).toLocaleString('id-ID')
 }
 
+export function formatSlope(percent: number): string {
+  const rounded = Math.round(Math.abs(percent))
+  if (rounded === 0) return 'Datar'
+  return `${percent > 0 ? 'Naik' : 'Turun'} ${rounded}%`
+}
+
 /** Bagian yang sangat pendek tetap disebut, supaya tidak tampak seperti nol. */
 export function formatShare(share: number): string {
   return share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`

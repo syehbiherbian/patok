@@ -221,7 +221,7 @@ Valhalla di server publik FOSSGIS. Alamatnya bisa diganti lewat `NUXT_PUBLIC_ROU
 ### Elevasi, tipe jalan, dan permukaan
 
 - Grafik elevasi dibuat dari ketinggian yang sudah ikut di jawaban rute, jadi tidak menambah permintaan.
-- Ketinggiannya dirata-rata sepanjang 150 m, dan rentang grafiknya minimal 50 m. Datanya ikut menghitung bangunan, jadi tanpa itu Jakarta tampak berbukit. Kemiringan tercuram sengaja tidak ditampilkan karena alasan yang sama: Monas ke Kota Tua terbaca 11%.
+- Ketinggiannya dirata-rata sepanjang 150 m, dan rentang grafiknya minimal 50 m. Datanya ikut menghitung bangunan, jadi tanpa itu Jakarta tampak berbukit. Kemiringan diukur sepanjang 300 m karena alasan yang sama: dari data mentah, Monas ke Kota Tua terbaca sampai 11%.
 - Tipe dan permukaan jalan butuh satu permintaan `/trace_attributes`, dengan garis dan mode yang sama. Karena kuota server gratisnya kecil, permintaan itu baru dikirim saat user membukanya, dan datanya dibuang begitu rutenya berubah.
 - `shape_match: walk_or_snap`, karena `edge_walk` saja ditolak untuk rute yang punya titik di tengah. Kalau yang dikenali kurang dari 90% jarak rute, hasilnya tidak ditampilkan.
 - Permukaan yang belum dicatat di OpenStreetMap ditebak Valhalla dari kelas jalannya, dan ini tertulis di halaman. Trotoar dan batas kecepatan tidak ditampilkan karena datanya hampir kosong di Jakarta.
@@ -267,7 +267,7 @@ Ciri khasnya adalah **warna mode**. Bilah atas, pilihan mode yang aktif, garis r
 - Bentuk khasnya **patok kilometer**: kepala kuning membulat, badan putih. Dipakai untuk jarak, penanda titik di peta, langkah menyalin link, dan logo.
 - Halaman awal berisi judul, janji situs dalam satu kalimat, kolom link, kartu rute contoh dengan gambar peta Monas ke Kota Tua, dan tiga langkah menyalin link.
 - Gambar peta itu ada di `app/assets/contoh-rute.svg`, dibuat dari data OpenStreetMap. Warna garis dan patoknya tertulis di file itu, jadi ikut diganti kalau warna tema berubah.
-- Grafik elevasi dan batang tipe jalan hanya memakai warna mode. Tiap batang punya nama, jarak, dan persentase, jadi tidak ada warna yang harus dihafal. Titik yang ditunjuk di grafik ikut tampil di peta.
+- Grafik elevasi diwarnai menurut kemiringan, dan tiap tipe jalan serta permukaan punya warna tetap (`app/lib/chart-colors.ts`). Nama dan angkanya selalu tertulis di sampingnya, jadi tidak bergantung pada warna saja. Titik yang ditunjuk di grafik ikut tampil di peta.
 - Tiap mode juga punya ikon dan teks, jadi tidak bergantung pada warna saja.
 - Garis rute berwarna mode dengan tepi hitam tebal.
 - Peta memakai warna datar: daratan krem, jalan putih bertepi cokelat muda, label seperlunya. Tepi jalan kecil lebih samar kalau dilihat dari jauh. Garis rute harus jadi elemen paling menonjol.

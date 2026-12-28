@@ -40,7 +40,7 @@ test('grafik elevasi bisa dibaca dengan keyboard', async ({ page }) => {
   await openRoute(page)
   await chart(page).focus()
   await page.keyboard.press('End')
-  await expect(chart(page)).toHaveAttribute('aria-valuetext', '5,63 km, ketinggian sekitar 40 m')
+  await expect(chart(page)).toHaveAttribute('aria-valuetext', '5,63 km, ketinggian sekitar 40 m, naik 1%')
   await expect(page.getByText('Ketinggian sekitar 40 m')).toBeVisible()
   await page.keyboard.press('Tab')
   await expect(position(page)).toBeHidden()
