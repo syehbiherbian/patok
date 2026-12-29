@@ -60,6 +60,7 @@ test('ukuran petanya tetap apa pun pesannya, karena cubitan batal kalau petanya 
   // Lebih kecil dari satu blok kota, jadi tidak ada jalan yang bisa mengikutinya.
   await drawCircle(page, 12)
   await expect(page.getByText('Jalannya terlalu jarang')).toBeVisible()
+  await expect(page.getByText('Coba ubah jaraknya')).toBeVisible()
   await page.getByRole('button', { name: 'Hapus gambar' }).click()
   await page.getByRole('button', { name: 'Geser' }).click()
   await expect(page.getByRole('heading', { name: 'Geser peta ke tempatnya' })).toBeVisible()

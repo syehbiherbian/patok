@@ -99,7 +99,7 @@ Semua ini berjalan di Web Worker. Worker dan petak jalannya baru dimuat saat dip
 | Peta terlalu jauh | "Mau gambar di mana?" dengan tombol lokasi. Kalau gambarnya sudah ada, "Perbesar peta untuk menggambar" |
 | Lokasi tidak diizinkan | Cara lainnya: mencari nama tempat |
 | Gambarnya tidak berada di patok A | "Pindah ke patok A" |
-| Jalannya terlalu jarang untuk bentuknya | Disebutkan, dan rutenya tetap boleh dipakai |
+| Jalannya terlalu jarang untuk bentuknya | Disebutkan, dengan saran untuk mengubah jaraknya. Rutenya tetap boleh dipakai |
 | Tidak ada jalan sama sekali, atau rutenya lebih dari 200 km | Disebutkan, dan "Jadikan rute" tidak bisa ditekan |
 | Jarak yang diketik tidak bisa dipakai | "Isi 1 sampai 200 km.", dan bentuknya belum bisa dipilih |
 | Setengah detik setelah gambarnya diam, rute barunya belum ada | "Mencari jalannya". Rute dan angka yang lama hilang, dan "Jadikan rute" menunggu |

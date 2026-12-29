@@ -129,6 +129,12 @@ describe('mengepaskan panjang rute', () => {
     expect(scales.length).toBeLessThanOrEqual(5)
   })
 
+  it('kalau rutenya melompati jarak yang diminta, dicoba ukuran di antaranya', async () => {
+    const { match, scales } = roads(scale => scale < 0.9 ? 80 : scale < 0.95 ? 100 : 120)
+    expect((await fitLength(HERE, 100, match))!.snap.lengthM).toBe(100_000)
+    expect(scales).toHaveLength(3)
+  })
+
   it('kalau tidak ada yang tepat, dipakai yang paling dekat', async () => {
     const { match, scales } = roads(scale => scale < 1.2 ? 80 : 125)
     expect((await fitLength(HERE, 100, match))!.snap.lengthM).toBe(80_000)

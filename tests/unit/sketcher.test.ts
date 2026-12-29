@@ -114,6 +114,12 @@ describe('mencocokkan gambar', () => {
     expect(await snap(snapAsk(line(3), 'mobil'))).toMatchObject({ ok: true })
   })
 
+  it('petak yang kasar untuk gambar besar tidak tercampur dengan yang rinci untuk gambar kecil', async () => {
+    const { snap } = open()
+    await snap(snapAsk(heart(45)))
+    expect(await snap(snapAsk(line(5)))).toEqual(await open().snap(snapAsk(line(5))))
+  })
+
   it('jalan di tempat yang sudah jauh ditinggalkan dilepas, supaya memorinya tidak terus bertambah', async () => {
     const { snap, asked } = open()
     const away = (km: number) => transform(line(20), { ...NO_MOVE, pivot: HERE, dy: km * KM })
@@ -220,6 +226,15 @@ describe('mencari posisi', () => {
     expect(scores[0]).toBeLessThan(scoreOf(first!.snap, km) + 0.03)
   })
 
+  it.each([['bentuknya belum dikenali', 20, 0.5], ['jaraknya meleset 10%', 18, 0.9]])('yang %s tidak dikabarkan dulu', async (_, km, similarity) => {
+    const better: Spot[] = []
+    const poor = vi.spyOn(Snapper.prototype, 'snap').mockReturnValue({ line: Float64Array.of(HERE.x, HERE.y, HERE.x + 1, HERE.y), lengthM: km * 1000, similarity })
+    const answer = await open().findSpots({ mode: 'sepeda', drawing: pinned(20), reach: 0.45 }, never, spot => better.push(spot))
+    poor.mockRestore()
+    expect(answer.ok).toBe(true)
+    expect(better).toEqual([])
+  })
+
   it('tanpa jarak yang diminta, atau hanya mengepaskan ukuran, tidak ada hasil sementara', async () => {
     for (const [drawing, reach] of [[heart(4), 0.2], [pinned(20), 0]] as const) {
       const better: Spot[] = []
@@ -278,6 +293,11 @@ describe('mencari posisi', () => {
     const { findSpots } = open()
     let turns = 0
     expect(await findSpots({ mode: 'sepeda', drawing: pinned(20), reach: 0.45 }, () => ++turns > 3)).toEqual({ ok: false, reason: 'replaced' })
+  })
+
+  it('kalau yang gagal diunduh hanya jalan di sekitarnya, tetap disebutkan', async () => {
+    const { findSpots } = open(zoom => zoom === TILE_ZOOM ? CITY : null)
+    expect(await findSpots({ mode: 'sepeda', drawing: pinned(20), reach: 0.45 }, never)).toEqual({ ok: false, reason: 'offline' })
   })
 
   it('tanpa jalan sama sekali disebutkan', async () => {

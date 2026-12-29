@@ -82,12 +82,14 @@ const isSizing = computed(() => isFinding.value && drawing.value.km !== undefine
 /** Hanya bisa dikatakan setelah pencariannya selesai. Sebelum itu ukurannya memang belum dipaskan. */
 const isOff = computed(() => spots.value !== null && snap.value !== null && !isNear(snap.value, drawing.value.km))
 const isPencilFar = computed(() => isFar.value && tool.value === 'pencil')
+/** Rute sependek atau sejauh ini tidak bisa berbentuk di sini. */
+const isSparse = computed(() => snap.value !== null && !isRecognizable.value && !problem.value && !isSizing.value && !isPencilFar.value)
 const message = computed(() => {
   if (isSizing.value) return `Mencari rute ${formatKm(drawing.value.km!)} km`
   if (isPencilFar.value) return 'Perbesar peta untuk menggambar'
   if (problem.value) return PROBLEMS[problem.value]
   if (!snap.value) return 'Mencari jalannya'
-  if (!isRecognizable.value) return 'Jalannya terlalu jarang'
+  if (isSparse.value) return 'Jalannya terlalu jarang'
   const likeness = `Mirip ${Math.round(snap.value.similarity * 100)}%`
   return isOff.value ? `${likeness}, jaraknya belum pas` : likeness
 })
@@ -172,6 +174,7 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
           <div class="min-w-0 flex-1 leading-tight lg:pb-3">
             <p role="status" class="font-semibold lg:text-xl">{{ message }}</p>
             <button v-if="isElsewhere" type="button" class="-my-1.5 py-1.5 text-left text-sm leading-tight underline underline-offset-2 lg:text-base" @click="moveToStart">Pindah ke patok A</button>
+            <p v-else-if="isSparse" class="mt-0.5 text-sm leading-tight lg:mt-2 lg:text-base">Coba ubah jaraknya</p>
             <p v-else-if="canRedraw" class="mt-0.5 text-sm leading-tight max-[21.5rem]:hidden lg:mt-2 lg:text-base">Timpa garisnya untuk memperbaiki</p>
             <p v-else-if="start" class="mt-0.5 text-sm leading-tight lg:mt-2 lg:line-clamp-2 lg:text-base" :class="isFine ? 'line-clamp-2' : 'line-clamp-1'">{{ startingFrom(start) }}</p>
           </div>

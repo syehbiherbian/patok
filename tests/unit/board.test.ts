@@ -394,6 +394,7 @@ describe('mencari posisi', () => {
     setup.flight.isSlow = true
     void setup.board.goToSpot(1)
     void setup.board.findSpots(0.4)
+    expect(setup.searches[1]!.ask.drawing.strokes[0]![0]!.x).toBe(-50)
     await setup.searches[1]!.answer({ ok: true, spots: [spot(0, 0.9)] })
     setup.flight.land()
     await setup.settle()
@@ -586,6 +587,25 @@ describe('jarak yang diminta', () => {
     expect(board.answer.value).toBeNull()
     await snaps[1]!.answer(found(0.6))
     expect(board.answer.value).toBeNull()
+  })
+
+  it('begitu juga setelah diurungkan ke gambar yang ukurannya harus dipaskan lagi', async () => {
+    const { board, snaps } = open()
+    board.replace(asked('satu'))
+    board.replace(TWO)
+    await snaps[0]!.answer(found(0.7))
+    board.undo()
+    expect(board.answer.value).toBeNull()
+  })
+
+  it('rute dari tengah tarikan yang terlambat datang tidak mengganti rute di posisi yang sudah ketemu', async () => {
+    const { board, snaps, searches } = open()
+    board.replace(asked('satu'))
+    board.show(asked('satu', 500))
+    board.keep()
+    await searches[1]!.answer({ ok: true, spots: [sized(1.5, 0.9)] })
+    await snaps[0]!.answer(found(0.4))
+    expect(board.answer.value).toMatchObject({ similarity: 0.9 })
   })
 
   it('selama gambarnya digeser rutenya tetap terlihat, sampai yang baru ketemu', async () => {
