@@ -1,5 +1,5 @@
 import type { Mode } from '../types'
-import type { Drawing, Move } from './drawing'
+import type { Drawing, Placement } from './drawing'
 import type { Point } from './plane'
 import type { Snap } from './snap'
 
@@ -18,16 +18,13 @@ export type SnapAnswer = { ok: true } & Snap | Failure
 export interface SpotsAsk {
   mode: Mode
   drawing: Drawing
-  /** Seberapa jauh dari posisi sekarang yang ikut dicari, dibanding ukuran gambarnya. */
+  /** Seberapa jauh dari posisi sekarang yang ikut dicari, dibanding ukuran gambarnya. 0 berarti hanya mengepaskan jaraknya. */
   reach: number
 }
 
-/** Posisi lain untuk gambar yang sama, beserta rutenya di sana. */
-export interface Spot {
-  move: Move
+/** Satu posisi beserta rutenya di sana. */
+export interface Spot extends Placement {
   snap: Snap
-  /** Titik di jalan tempat rutenya berangkat, kalau posisinya dicari dari tempat mulai yang dipilih user. */
-  start?: Point
 }
 
 /** `replaced` berarti gambarnya sudah diubah lagi sebelum pencariannya selesai. */
@@ -35,21 +32,26 @@ export type SpotsAnswer = { ok: true, spots: Spot[] } | Failure | { ok: false, r
 
 export type Ask = { type: 'snap', ask: SnapAsk } | { type: 'spots', ask: SpotsAsk }
 
+/** Dipanggil selama pencariannya masih berjalan, tiap kali ada posisi yang jelas lebih baik. */
+export type OnBetter = (spot: Spot) => void
+
 /** Mengubah percakapan dengan worker jadi fungsi biasa. */
 export function createSketchClient(worker: Worker) {
   let count = 0
-  const waiting = new Map<number, (answer: never) => void>()
-  worker.onmessage = ({ data }: MessageEvent<{ id: number, answer: never }>) => {
-    waiting.get(data.id)?.(data.answer)
+  const waiting = new Map<number, { resolve: (answer: never) => void, onBetter?: OnBetter }>()
+  worker.onmessage = ({ data }: MessageEvent<{ id: number, better?: Spot, answer: never }>) => {
+    const asker = waiting.get(data.id)
+    if (data.better) return asker?.onBetter?.(data.better)
+    asker?.resolve(data.answer)
     waiting.delete(data.id)
   }
-  const send = <T>(message: Ask) => new Promise<T>((resolve) => {
+  const send = <T>(message: Ask, onBetter?: OnBetter) => new Promise<T>((resolve) => {
     const id = ++count
-    waiting.set(id, resolve)
+    waiting.set(id, { resolve, onBetter })
     worker.postMessage({ id, ...message })
   })
   return {
     snap: (ask: SnapAsk) => send<SnapAnswer>({ type: 'snap', ask }),
-    findSpots: (ask: SpotsAsk) => send<SpotsAnswer>({ type: 'spots', ask }),
+    findSpots: (ask: SpotsAsk, onBetter?: OnBetter) => send<SpotsAnswer>({ type: 'spots', ask }, onBetter),
   }
 }

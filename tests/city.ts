@@ -6,8 +6,8 @@ import { TILE_UNITS } from '../app/lib/sketch/plane'
 export const BLOCK = 128
 
 /** Kota kotak-kotak yang jalannya lurus dan sama di tiap petak, jadi rutenya bisa diperiksa dengan pasti. */
-export function cityRoads(tags: Road['tags'] = { class: 'minor' }): Road[] {
-  return Array.from({ length: TILE_UNITS / BLOCK }, (_, i) => BLOCK / 2 + i * BLOCK).flatMap(at => [
+export function cityRoads(tags: Road['tags'] = { class: 'minor' }, block = BLOCK): Road[] {
+  return Array.from({ length: TILE_UNITS / block }, (_, i) => block / 2 + i * block).flatMap(at => [
     { tags, points: [0, at, TILE_UNITS, at] },
     { tags, points: [at, 0, at, TILE_UNITS] },
   ])

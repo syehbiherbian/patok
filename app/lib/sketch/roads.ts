@@ -1,7 +1,7 @@
 import type { Mode } from '../types'
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
-import { TILE_UNITS } from './plane'
+import { TILE_UNITS, tileScale } from './plane'
 
 /** Satu ruas jalan dari petak peta. Koordinatnya berpasangan x, y, dihitung dari sudut petaknya. */
 export interface Road {
@@ -58,6 +58,14 @@ function clipToTile(line: { x: number, y: number }[]): number[][] {
   }
   finish()
   return pieces
+}
+
+/** Garis jalan yang boleh dilewati mode ini, dipindah dari petaknya ke bidang peta. */
+export function* linesOnPlane(mode: Mode, roads: Road[], column: number, row: number, zoom: number): Generator<number[]> {
+  const scale = tileScale(zoom)
+  for (const road of roads) {
+    if (reluctance(road, mode) > 0) yield road.points.map((value, i) => ((i % 2 === 0 ? column : row) * TILE_UNITS + value) * scale)
+  }
 }
 
 const DRIVEWAYS = new Set(['parking_aisle', 'driveway', 'drive-through'])

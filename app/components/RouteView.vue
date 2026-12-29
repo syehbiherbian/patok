@@ -11,7 +11,7 @@ import { buildGpx, gpxFileName } from '~/lib/gpx/build'
 import { MODE_LABEL } from '~/lib/modes'
 import { similarity } from '~/lib/sketch/similarity'
 import { toPlane } from '~/lib/sketch/plane'
-import { INDONESIA, startLabel, stopLetters, whereToLook } from '~/lib/stops'
+import { INDONESIA, startingFrom, startLabel, stopLetters, whereToLook } from '~/lib/stops'
 
 const props = defineProps<{ planner: Planner, board: Board }>()
 const { phase, link, drawing, mode, changedFrom, stops, stopToPlace, route, isRouting, canDownload } = props.planner
@@ -65,8 +65,9 @@ watch(map, (ready) => {
 })
 // Tempat mulai dari gambar sebelumnya masih dipakai, jadi petanya langsung dibuka di sana.
 if (phase.value === 'draw' && isEmpty.value && start.value) steer(map => map.goTo(start.value!.pos, sketchZoom.value))
-// Posisi yang baru ditemukan bisa berada di luar layar.
+// Posisi yang baru ditemukan bisa berada di luar layar, begitu juga gambar yang ukurannya dipaskan untuk mode lain.
 watch(props.board.isFlying, isFlying => isFlying || map.value?.showSketch())
+watch(drawing, (now, previous) => now && previous && map.value?.showSketch(), { flush: 'post' })
 const closeSketch = () => history.back()
 const zoom = computed(() => map.value?.zoom ?? 0)
 const near = () => map.value ? { center: map.value.center(), zoom: zoom.value } : INDONESIA
@@ -166,7 +167,7 @@ function download() {
       :is-visible="pos => map!.isVisible(pos)"
       class="relative lg:col-start-1 lg:row-start-2 lg:overflow-y-auto"
       @locate="goToLocation"
-      @placed="map?.showSketch()"
+      @placed="isResized => map?.showSketch(isResized)"
     />
 
     <PlaceStop
@@ -187,7 +188,7 @@ function download() {
           <div class="min-w-0 pb-3">
             <h1 tabindex="-1" data-view-heading class="text-[1.7rem] leading-none">{{ mode && MODE_LABEL[mode] }}</h1>
             <p class="mt-2 leading-tight">{{ modeSource }}</p>
-            <p v-if="drawing?.start" class="mt-1 truncate leading-tight">Mulai dari {{ startLabel(drawing.start) }}</p>
+            <p v-if="drawing?.start" class="mt-1 truncate leading-tight">{{ startingFrom(drawing.start) }}</p>
             <p v-if="route && route.ascentM !== null && !isRouting" class="mt-1 leading-tight">Naik sekitar {{ formatClimb(route.ascentM) }} m</p>
           </div>
         </div>

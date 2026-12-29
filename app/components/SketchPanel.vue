@@ -6,17 +6,19 @@ import type { Tool } from '~/lib/sketch/tools'
 import type { LatLon } from '~/lib/types'
 import { mdiAutoFix, mdiChevronLeft, mdiChevronRight, mdiCrosshairsGps, mdiCursorMove, mdiFormatText, mdiHeartOutline, mdiPencil, mdiRefresh } from '@mdi/js'
 import { formatKm } from '~/lib/format'
+import { isNear, isTooLong, MAX_KM, readKm, sizeFor, withinReach } from '~/lib/sketch/distance'
 import { pin } from '~/lib/sketch/drawing'
 import { drawShape, drawText } from '~/lib/sketch/shapes'
 import { RECOGNIZABLE } from '~/lib/sketch/snap'
 import { MIN_ZOOM } from '~/lib/sketch/tools'
-import { startLabel } from '~/lib/stops'
+import { startingFrom } from '~/lib/stops'
 
 /** Alat gambar di bawah peta, dan di sampingnya pada layar lebar. */
-const props = defineProps<{ planner: Planner, board: Board, zoom: number, view: () => Box, isVisible: (pos: LatLon) => boolean }>()
-const emit = defineEmits<{ locate: [pos: LatLon, accuracyM: number], placed: [] }>()
+const props = defineProps<{ planner: Planner, board: Board, zoom: number, view: () => Promise<Box>, isVisible: (pos: LatLon) => boolean }>()
+/** `isResized` berarti gambarnya bisa jauh lebih kecil atau lebih besar dari layar. */
+const emit = defineEmits<{ locate: [pos: LatLon, accuracyM: number], placed: [isResized: boolean] }>()
 const tool = defineModel<Tool>('tool', { required: true })
-const { answer, drawing, start, isEmpty, spots, isFinding, findProblem, replace, retry, findSpots, goToSpot } = props.board
+const { answer, drawing, start, isEmpty, spots, isFinding, findProblem, replace, retry, findSpots, goToSpot, land } = props.board
 
 // Bentuk siap pakai hanya digeser sedikit, supaya tetap di tempat yang dipilih user. Yang berangkat dari
 // patok A boleh lebih jauh, karena tempatnya sudah dipegang patoknya.
@@ -25,61 +27,87 @@ const AROUND = 0.45
 
 const { state: location, find } = useMyLocation()
 const isFar = computed(() => props.zoom < MIN_ZOOM)
-const picking = ref<'shape' | 'text' | null>(null)
+/** Selama petanya belum dimuat, belum ada tempat untuk menaruh gambarnya. */
+const hasMap = computed(() => props.zoom > 0)
+const picking = ref<'shape' | 'text' | 'distance' | null>(null)
+/** Jarak terakhir yang diketik, supaya beberapa bentuk bisa dicoba dengan jarak yang sama. */
+const distance = ref(drawing.value.km ? formatKm(drawing.value.km) : '')
 
 const tools = computed(() => [
   { label: 'Pensil', icon: mdiPencil, isOn: tool.value === 'pencil', isOff: false, use: () => tool.value = 'pencil' },
   { label: 'Geser', icon: mdiCursorMove, isOn: tool.value === 'move', isOff: false, use: () => tool.value = 'move' },
-  { label: 'Bentuk', icon: mdiHeartOutline, isOn: null, isOff: isFar.value, use: () => picking.value = 'shape' },
-  { label: 'Tulisan', icon: mdiFormatText, isOn: null, isOff: isFar.value, use: () => picking.value = 'text' },
+  { label: 'Bentuk', icon: mdiHeartOutline, isOn: null, isOff: !hasMap.value, use: () => picking.value = 'shape' },
+  { label: 'Tulisan', icon: mdiFormatText, isOn: null, isOff: !hasMap.value, use: () => picking.value = 'text' },
 ])
 
-function place(ready: Drawing) {
-  picking.value = null
+function place(ready: Drawing, isResized = true) {
   tool.value = 'move'
   replace(ready)
-  emit('placed')
+  emit('placed', isResized)
   void findSpots(ready.start ? AROUND : NEARBY, true)
 }
 /** Bentuknya berangkat dari patok A, kecuali kalau user sudah menggeser petanya ke tempat lain. */
-const placeNew = (ready: Drawing) =>
-  place(start.value && props.isVisible(start.value.pos) ? pin(ready, start.value, Infinity) : ready)
-const moveToStart = () => place(pin(drawing.value, start.value!, Infinity))
+async function placeNew(draw: (view: Box) => Drawing, km: number | null = null) {
+  picking.value = null
+  const ready = draw(await props.view())
+  const held = start.value && props.isVisible(start.value.pos) ? pin(ready, start.value, Infinity) : ready
+  place(km ? sizeFor(held, km) : withinReach(held))
+}
+const moveToStart = () => place(pin(drawing.value, start.value!, Infinity), false)
 
 const snap = computed(() => answer.value?.ok ? answer.value : null)
 const isRecognizable = computed(() => snap.value !== null && snap.value.similarity >= RECOGNIZABLE)
+const currentKm = computed(() => snap.value ? snap.value.lengthM / 1000 : null)
+const wantedKm = computed(() => drawing.value.km ?? currentKm.value)
 
-// Di HP pesannya paling panjang tiga baris di samping tombolnya, supaya tinggi panel ini tetap.
+function changeDistance(km: number) {
+  picking.value = null
+  distance.value = formatKm(km)
+  place(sizeFor(drawing.value, km, isRecognizable.value ? currentKm.value! : undefined))
+}
+
+// Di HP pesannya paling panjang dua baris di samping tombolnya, supaya tinggi panel ini tetap.
 const PROBLEMS = {
   'no-roads': 'Tidak ada jalan di sini',
-  'too-big': 'Terlalu besar, kecilkan dulu',
+  'too-big': `Paling jauh ${MAX_KM} km`,
   'offline': 'Data jalannya gagal diunduh',
 }
-const problem = computed(() => answer.value?.ok === false ? answer.value.reason : null)
+const problem = computed(() => {
+  if (findProblem.value) return findProblem.value
+  if (answer.value?.ok === false) return answer.value.reason
+  return snap.value && isTooLong(snap.value) ? 'too-big' : null
+})
+/** Ukurannya masih dicari, jadi rutenya belum sepanjang yang diminta. Setelah ada satu yang pas, sisanya mencari yang lebih mirip. */
+const isSizing = computed(() => isFinding.value && drawing.value.km !== undefined && !spots.value)
+/** Hanya bisa dikatakan setelah pencariannya selesai. Sebelum itu ukurannya memang belum dipaskan. */
+const isOff = computed(() => spots.value !== null && snap.value !== null && !isNear(snap.value, drawing.value.km))
+const isPencilFar = computed(() => isFar.value && tool.value === 'pencil')
 const message = computed(() => {
-  if (findProblem.value === 'too-big') return 'Terlalu besar untuk pencarian'
-  if (findProblem.value) return PROBLEMS[findProblem.value]
-  if (isFar.value && tool.value === 'pencil') return 'Perbesar peta untuk menggambar'
+  if (isSizing.value) return `Mencari rute ${formatKm(drawing.value.km!)} km`
+  if (isPencilFar.value) return 'Perbesar peta untuk menggambar'
   if (problem.value) return PROBLEMS[problem.value]
   if (!snap.value) return 'Mencari jalannya'
-  return isRecognizable.value ? `Mirip ${Math.round(snap.value.similarity * 100)}%` : 'Jalannya terlalu jarang'
+  if (!isRecognizable.value) return 'Jalannya terlalu jarang'
+  const likeness = `Mirip ${Math.round(snap.value.similarity * 100)}%`
+  return isOff.value ? `${likeness}, jaraknya belum pas` : likeness
 })
+/** Pesannya satu baris, jadi masih ada tempat untuk keterangan dua baris di bawahnya. */
+const isFine = computed(() => isRecognizable.value && !problem.value && !isSizing.value && !isOff.value && !isPencilFar.value)
 
-/** Satu garis bisa diperbaiki sebagian dengan menggambar di atasnya. */
 const isElsewhere = computed(() => start.value !== null && !drawing.value.start)
-const canRedraw = computed(() => tool.value === 'pencil' && !isFar.value && isRecognizable.value && !findProblem.value && drawing.value.strokes.length === 1)
+/** Satu garis bisa diperbaiki sebagian dengan menggambar di atasnya. */
+const canRedraw = computed(() => tool.value === 'pencil' && isFine.value && drawing.value.strokes.length === 1)
 
 /** Kalau unduhannya gagal, tombol pencariannya jadi tombol untuk mencoba lagi yang gagal itu. */
-const isOffline = computed(() => (findProblem.value ?? problem.value) === 'offline')
-const isTooBig = computed(() => (findProblem.value ?? problem.value) === 'too-big')
-const search = () => isOffline.value && !findProblem.value ? retry() : findSpots(AROUND)
+const isOffline = computed(() => problem.value === 'offline')
+const search = () => isOffline.value ? retry() : findSpots(AROUND)
 
 const spotCount = computed(() => spots.value?.list.length ?? 0)
 const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.value) % spotCount.value)
 </script>
 
 <template>
-  <section v-if="isEmpty && isFar" class="flex flex-col">
+  <section v-if="isEmpty && isFar && !start" class="flex flex-col">
     <div class="flex-1 px-5 pt-5 pb-4 lg:p-6">
       <h1 tabindex="-1" data-view-heading class="text-[1.7rem] leading-tight">Mau gambar di mana?</h1>
       <p v-if="location === 'failed'" role="alert" class="mt-2 leading-normal">
@@ -99,10 +127,13 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
     <!-- Tinggi baris ini tetap di HP. Kalau petanya berubah ukuran, cubitan yang sedang berjalan akan batal. -->
     <div v-if="isEmpty" class="min-h-15">
       <template v-if="start">
-        <h1 tabindex="-1" data-view-heading class="truncate text-lg leading-tight lg:text-[1.7rem] lg:whitespace-normal">Mulai dari {{ startLabel(start) }}</h1>
+        <h1 tabindex="-1" data-view-heading class="truncate text-lg leading-tight lg:text-[1.7rem] lg:whitespace-normal">{{ startingFrom(start) }}</h1>
         <p class="mt-0.5 text-sm leading-tight lg:mt-3 lg:text-base lg:leading-snug">
-          Gambar dari patok A, atau pilih Bentuk.
-          <span class="not-pointer-coarse:hidden max-[21.5rem]:hidden">Dua jari untuk menggeser peta.</span>
+          <template v-if="isPencilFar">Pilih Bentuk dan jaraknya, atau perbesar peta untuk menggambar.</template>
+          <template v-else>
+            Gambar dari patok A, atau pilih Bentuk dan jaraknya.
+            <span class="not-pointer-coarse:hidden max-[21.5rem]:hidden">Dua jari untuk menggeser peta.</span>
+          </template>
         </p>
       </template>
       <template v-else-if="tool === 'pencil'">
@@ -125,18 +156,24 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
       <div class="flex min-h-15 items-center gap-3 lg:contents">
         <!-- Di HP patoknya berdiri di tepi atas panel ini, di atas petanya. -->
         <div class="contents lg:flex lg:items-end lg:gap-4 lg:border-b-2 lg:border-ink">
-          <p class="patok absolute bottom-full left-4 w-24 text-center lg:static lg:-mb-0.5 lg:w-32 lg:shrink-0">
-            <span class="patok-cap flex h-9 items-end justify-center pb-0.5 leading-none lg:h-14 lg:pb-1.5 lg:text-xl">km</span>
-            <span class="patok-body flex h-11 items-center justify-center text-2xl leading-none tracking-tight lg:h-18 lg:text-[2.5rem]">
-              <template v-if="snap">{{ formatKm(snap.lengthM / 1000) }}</template>
-              <span v-else aria-hidden="true" class="animate-pulse">...</span>
+          <button
+            type="button"
+            class="patok group absolute bottom-full left-4 w-24 text-center lg:static lg:-mb-0.5 lg:w-32 lg:shrink-0"
+            :aria-label="currentKm ? `Ubah jarak, sekarang ${formatKm(currentKm)} km` : 'Ubah jarak'"
+            aria-haspopup="dialog"
+            @click="picking = 'distance'"
+          >
+            <span class="patok-cap flex h-9 items-end justify-center gap-1 pb-0.5 leading-none lg:h-14 lg:pb-1.5 lg:text-xl">km <SvgIcon :path="mdiPencil" class="text-[0.8em]" /></span>
+            <span class="patok-body flex h-11 items-center justify-center text-2xl leading-none tracking-tight group-hover:bg-sun group-active:bg-sun lg:h-18 lg:text-[2.5rem]">
+              <template v-if="currentKm">{{ formatKm(currentKm) }}</template>
+              <span v-else class="animate-pulse">...</span>
             </span>
-          </p>
+          </button>
           <div class="min-w-0 flex-1 leading-tight lg:pb-3">
             <p role="status" class="font-semibold lg:text-xl">{{ message }}</p>
             <button v-if="isElsewhere" type="button" class="-my-1.5 py-1.5 text-left text-sm leading-tight underline underline-offset-2 lg:text-base" @click="moveToStart">Pindah ke patok A</button>
             <p v-else-if="canRedraw" class="mt-0.5 text-sm leading-tight max-[21.5rem]:hidden lg:mt-2 lg:text-base">Timpa garisnya untuk memperbaiki</p>
-            <p v-else-if="start" class="mt-0.5 line-clamp-2 text-sm leading-tight lg:mt-2 lg:text-base">Mulai dari {{ startLabel(start) }}</p>
+            <p v-else-if="start" class="mt-0.5 text-sm leading-tight lg:mt-2 lg:line-clamp-2 lg:text-base" :class="isFine ? 'line-clamp-2' : 'line-clamp-1'">{{ startingFrom(start) }}</p>
           </div>
         </div>
         <div v-if="spotCount > 1" class="flex shrink-0 items-center border-2 border-ink bg-white lg:justify-between">
@@ -144,7 +181,7 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
           <span class="px-0.5 text-sm font-semibold whitespace-nowrap">Posisi {{ spots!.index + 1 }}/{{ spotCount }}</span>
           <button type="button" class="grid size-11 place-items-center text-2xl hover:bg-sun active:bg-sun" aria-label="Posisi berikutnya" @click="turnSpot(1)"><SvgIcon :path="mdiChevronRight" /></button>
         </div>
-        <button v-else type="button" class="btn-side shrink-0 px-3" :disabled="isFinding || isTooBig" @click="search">
+        <button v-else type="button" class="btn-side shrink-0 px-3" :disabled="isFinding || problem === 'too-big'" @click="search">
           <SvgIcon :path="isOffline ? mdiRefresh : mdiAutoFix" :class="{ 'animate-pulse': isFinding }" />
           {{ isFinding ? 'Mencari' : isOffline ? 'Coba lagi' : 'Cari posisi pas' }}
         </button>
@@ -166,9 +203,10 @@ const turnSpot = (by: number) => goToSpot((spots.value!.index + by + spotCount.v
         {{ option.label }}
       </button>
     </div>
-    <button type="button" class="btn-main w-full disabled:btn-idle" :disabled="!snap" @click="planner.finishDrawing(drawing)">Jadikan rute</button>
+    <button type="button" class="btn-main w-full disabled:btn-idle" :disabled="!snap || isTooLong(snap) || isSizing" @click="planner.finishDrawing(land())">Jadikan rute</button>
 
-    <ShapeDialog v-if="picking === 'shape'" @pick="shape => placeNew(drawShape(shape, view()))" @close="picking = null" />
-    <TextDialog v-if="picking === 'text'" @write="text => placeNew(drawText(text, view()))" @close="picking = null" />
+    <ShapeDialog v-if="picking === 'shape'" v-model:distance="distance" @pick="shape => placeNew(view => drawShape(shape, view), readKm(distance))" @close="picking = null" />
+    <TextDialog v-if="picking === 'text'" @write="text => placeNew(view => drawText(text, view))" @close="picking = null" />
+    <DistanceDialog v-if="picking === 'distance'" :current="wantedKm ? formatKm(wantedKm) : ''" @choose="changeDistance" @close="picking = null" />
   </section>
 </template>

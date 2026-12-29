@@ -5,7 +5,7 @@ import type { Drawing, Move } from '~/lib/sketch/drawing'
 import type { Point } from '~/lib/sketch/plane'
 import type { Tool } from '~/lib/sketch/tools'
 import { mdiResize } from '@mdi/js'
-import { addStroke, boxOf, centerOf, closeLoop, pin, simplify, tieEnds, transform, transformPoint } from '~/lib/sketch/drawing'
+import { addStroke, boxOf, centerOf, closeLoop, moveByHand, pin, simplify, tieEnds, transformPoint } from '~/lib/sketch/drawing'
 import { pixelsPerUnit, toPlane } from '~/lib/sketch/plane'
 import { MIN_ZOOM } from '~/lib/sketch/tools'
 
@@ -238,7 +238,7 @@ function moveFinger(event: PointerEvent) {
   if (!fingers.has(event.pointerId)) return
   fingers.set(event.pointerId, planeAt(event))
   const move = moveBetween(from, [...fingers.values()])
-  const moved = transform(base, move)
+  const moved = moveByHand(base, move)
   framed = attach(moved)
   // Magnetnya hanya menggeser, jadi bingkainya cukup ikut digeser sejauh itu.
   const [free, held] = [boxOf(moved.strokes), boxOf(framed.strokes)]

@@ -4,6 +4,8 @@ import type { LatLon } from '../types'
 export const TILE_ZOOM = 14
 /** Panjang sisi satu petak dalam satuannya sendiri. Satu satuan sekitar 0,6 meter di khatulistiwa. */
 export const TILE_UNITS = 4096
+/** Satu satuan petak di zoom lain, dalam satuan bidang. Tiap mundur satu tingkat, petaknya dua kali lebih lebar. */
+export const tileScale = (zoom: number) => 2 ** (TILE_ZOOM - zoom)
 
 const WORLD_UNITS = 2 ** TILE_ZOOM * TILE_UNITS
 const EQUATOR_M = 40_075_016.686

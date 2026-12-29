@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Mode, Route } from '~/lib/types'
+import { distanceMeters } from '~/lib/geo'
 import { decodePolyline } from '~/lib/routing/polyline'
 import { fetchRoads } from '~/lib/routing/roads'
 
@@ -39,6 +40,22 @@ describe('permintaan data jalan', () => {
     // edge_walk saja ditolak server kalau rutenya punya titik di tengah.
     expect(calls[0]!.body).toMatchObject({ costing, encoded_polyline: BROMO.shape, shape_match: 'walk_or_snap' })
     expect(calls[0]!.body.costing_options).toEqual(options)
+  })
+
+  it('garis di sekitar 200 km dikirim dengan titik yang lebih jarang, supaya tidak melewati batas server', async () => {
+    // Berkelok seratus meter ke kiri dan ke kanan, jadi panjang rutenya jauh melebihi garis lurusnya.
+    const line = Array.from({ length: 4100 }, (_, i) => ({ lat: -6 + i % 2 * 0.0003, lon: 106 + i * 0.00033, ele: null }))
+    const km = (points: { lat: number, lon: number }[]) => points.slice(1).reduce((sum, point, i) => sum + distanceMeters(points[i]!, point), 0) / 1000
+    const long = { ...route(), line, distanceKm: km(line) }
+    expect(long.distanceKm).toBeGreaterThan(200)
+    const { calls, options } = server(edges({ length: long.distanceKm }))
+    expect((await fetchRoads(long, options)).ok).toBe(true)
+    const sent = decodePolyline(calls[0]!.body.encoded_polyline)
+    expect(km(sent)).toBeLessThan(200)
+    expect(sent.at(0)!.lon).toBeCloseTo(line.at(0)!.lon, 5)
+    expect(sent.at(-1)!.lon).toBeCloseTo(line.at(-1)!.lon, 5)
+    const gaps = sent.slice(1).map((point, i) => distanceMeters(sent[i]!, point))
+    expect(Math.max(...gaps)).toBeLessThan(260)
   })
 })
 

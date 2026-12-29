@@ -1,5 +1,6 @@
 import type { RoadsResult, RoadShare, Route } from '../types'
 import type { RoutingOptions } from './server'
+import { distanceMeters } from '../geo'
 import { encodePolyline } from './polyline'
 import { askValhalla } from './server'
 
@@ -11,6 +12,12 @@ interface Edge {
 }
 
 const OTHER = 'Lainnya'
+
+/**
+ * Server menolak garis di atas 200 km, padahal rute dari gambar boleh sedikit lebih panjang. Dengan titik
+ * yang lebih jarang, belokan di antaranya tidak ikut terukur dan jalannya tetap dikenali.
+ */
+const LONG = { km: 195, stepM: 200 }
 
 // Dilihat lebih dulu daripada kelas jalannya. Trotoar di tepi jalan utama tetap jalur pejalan kaki.
 const BY_USE: Record<string, string> = {
@@ -53,7 +60,7 @@ const BY_SURFACE: Record<string, string> = {
 export async function fetchRoads(route: Route, options: RoutingOptions): Promise<RoadsResult> {
   try {
     const response = await askValhalla('trace_attributes', route.mode, {
-      encoded_polyline: encodePolyline(route.line),
+      encoded_polyline: encodePolyline(route.distanceKm > LONG.km ? thin(route.line, LONG.stepM) : route.line),
       // `edge_walk` saja ditolak kalau rutenya punya titik di tengah.
       shape_match: 'walk_or_snap',
       filters: { action: 'include', attributes: ['edge.length', 'edge.use', 'edge.road_class', 'edge.surface'] },
@@ -74,6 +81,16 @@ export async function fetchRoads(route: Route, options: RoutingOptions): Promise
   catch {
     return { ok: false, reason: 'network' }
   }
+}
+
+/** Garis yang sama dengan titik berjarak paling sedikit `stepM`. Kedua ujungnya selalu ikut. */
+function thin(line: Route['line'], stepM: number) {
+  let last = line[0]!
+  return line.filter((point, i) => {
+    if (i > 0 && i < line.length - 1 && distanceMeters(last, point) < stepM) return false
+    last = point
+    return true
+  })
 }
 
 /** Panjang tiap kelompok, dari yang terpanjang. */

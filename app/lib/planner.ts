@@ -11,10 +11,12 @@ export interface PlannerIo {
   expand: (shortLink: string) => Promise<ExpandResult>
   route: (request: RouteRequest) => Promise<RouteResult>
   /** Mengubah gambar jadi rute, dengan mode yang sama persis. */
-  draw: (mode: Mode, drawing: Drawing) => Promise<RouteResult>
+  draw: (mode: Mode, drawing: Drawing) => Promise<DrawnResult>
   roads: (route: Route) => Promise<RoadsResult>
 }
 
+/** `drawing` diisi kalau ukuran gambarnya berubah supaya jaraknya tetap seperti yang diminta. */
+export type DrawnResult = RouteResult & { drawing?: Drawing }
 export type Phase = 'start' | 'draw' | 'place-stop' | 'map'
 export type LinkProblem = 'no-link' | 'not-directions' | 'my-maps' | 'short-link-not-found' | 'short-link-unreadable'
 export type Planner = ReturnType<typeof createPlanner>
@@ -141,13 +143,14 @@ export function createPlanner(io: PlannerIo) {
   }
 
   /** Hasil yang datang setelah permintaan berikutnya dikirim sudah tidak berlaku. */
-  async function finish(answer: Promise<RouteResult>) {
+  async function finish(answer: Promise<DrawnResult>) {
     const run = ++latestRoute
     routeProblem.value = null
     isRouting.value = true
     const result = await answer
     if (run !== latestRoute) return
     isRouting.value = false
+    if (result.drawing) drawing.value = result.drawing
     route.value = result.ok ? result.route : null
     routeProblem.value = result.ok ? null : result
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Drawing, StartPlace } from '~/lib/sketch/drawing'
 import type { Point } from '~/lib/sketch/plane'
-import { addStroke, boxOf, closeLoop, NO_DRAWING, pin, simplify, tieEnds, transform, unpin } from '~/lib/sketch/drawing'
+import { addStroke, boxOf, closeLoop, moveByHand, NO_DRAWING, NO_MOVE, pin, simplify, tieEnds, transform, unpin } from '~/lib/sketch/drawing'
 import { toLatLon } from '~/lib/sketch/plane'
 
 const line = (...pairs: [number, number][]): Point[] => pairs.map(([x, y]) => ({ x, y }))
@@ -164,11 +164,19 @@ describe('berangkat dari tempat yang dipilih', () => {
     expect(pin(NO_DRAWING, placeAt(0, 0), Infinity)).toBe(NO_DRAWING)
   })
 
-  it('goresan yang terpisah ditambahkan di ujung, supaya tempat mulainya tidak berubah', () => {
+  it.each<[string, Point[]]>([
+    ['terpisah', line([-20, 30], [-60, 30])],
+    ['ditarik dari tempat mulainya', line([2, 0], [-60, 0])],
+  ])('goresan yang %s ditambahkan di ujung, supaya tempat mulainya tidak berubah', (_, stroke) => {
     const pinned = pin(drawing(line([0, 0], [100, 0])), placeAt(0, 0), 1)
-    const separate = line([-20, 30], [-60, 30])
-    expect(addStroke(unpin(pinned), separate, 5).strokes.map(pairs)[0]).toEqual([[100, 0], [0, 0]])
-    expect(addStroke(pinned, separate, 5).strokes.map(pairs)).toEqual([[[0, 0], [100, 0]], [[-20, 30], [-60, 30]]])
+    expect(pairs(addStroke(unpin(pinned), stroke, 5).strokes[0]!)[0]).toEqual([100, 0])
+    expect(addStroke(pinned, stroke, 5).strokes.map(pairs)).toEqual([[[0, 0], [100, 0]], pairs(stroke)])
+  })
+
+  it('setelah garisnya diperbaiki harus dipasang lagi, karena titik pertamanya bisa berganti', () => {
+    const fixed = addStroke(pin(SQUARE, placeAt(100, 50), 1), line([100, 20], [140, 50], [100, 80]), 5)
+    expect(fixed.strokes).toHaveLength(1)
+    expect(fixed.start).toBeUndefined()
   })
 
   describe('goresan jari', () => {
@@ -190,5 +198,28 @@ describe('berangkat dari tempat yang dipilih', () => {
     it('yang belum keluar dari sekitar tempatnya masih berupa satu titik', () => {
       expect(tie([1, 1], [5, 5], [9, 9])).toEqual([[0, 0]])
     })
+  })
+})
+
+describe('jarak yang diminta', () => {
+  const asked: Drawing = { ...SQUARE, km: 20 }
+  const move = { ...NO_MOVE, pivot: { x: 50, y: 50 } }
+
+  it('tetap berlaku di mana pun gambarnya ditaruh', () => {
+    const moved = moveByHand(asked, { ...move, dx: 300, angle: 1 })
+    expect(moved.km).toBe(20)
+    expect(moved.strokes).toEqual(transform(SQUARE, { ...move, dx: 300, angle: 1 }).strokes)
+  })
+
+  it('dilepas kalau ukurannya diubah sendiri, bukan kalau hanya sedikit berubah saat diputar', () => {
+    expect(moveByHand(asked, { ...move, scale: 1.05, angle: 1 }).km).toBe(20)
+    expect(moveByHand(asked, { ...move, scale: 1.2 }).km).toBeUndefined()
+    expect(moveByHand(asked, { ...move, scale: 0.8 }).km).toBeUndefined()
+    expect(boxOf(moveByHand(asked, { ...move, scale: 1.2 }).strokes).right).toBeCloseTo(110)
+  })
+
+  it('dilepas kalau garisnya digambar ulang atau disambung', () => {
+    expect(addStroke(asked, line([100, 20], [140, 50], [100, 80]), 5).km).toBeUndefined()
+    expect(addStroke({ ...drawing(line([0, 0], [100, 0])), km: 20 }, line([100, 0], [200, 50]), 5).km).toBeUndefined()
   })
 })

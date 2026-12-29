@@ -17,6 +17,8 @@ export interface Drawing {
   name: string
   /** Tempat berangkatnya, kalau gambarnya terpasang di sana. Rutenya mulai dari jalan terdekat di situ. */
   start?: StartPlace
+  /** Jarak rute yang diminta user, dalam kilometer. Ukuran gambarnya mengikuti jarak ini. */
+  km?: number
 }
 
 export interface Box {
@@ -34,7 +36,7 @@ const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
  * Menambahkan goresan, atau memperbaiki garis yang ada kalau goresannya menindih sebagian. Arah dan
  * urutannya dipilih supaya sambungan ke gambar yang sudah ada sependek mungkin, karena sambungan itu
  * ikut jadi rute. Ujung yang lebih dekat dari `reach` langsung menyatu. Hasilnya belum terpasang di
- * tempat mulai, karena titik pertamanya bisa berganti.
+ * tempat mulai, karena titik pertamanya bisa berganti, dan jarak yang diminta untuk gambar lamanya dilepas.
  */
 export function addStroke(drawing: Drawing, stroke: Point[], reach: number): Drawing {
   const { strokes } = drawing
@@ -44,24 +46,18 @@ export function addStroke(drawing: Drawing, stroke: Point[], reach: number): Dra
   const isContinuing = !drawing.isLoop && first && last && [first, last].some(end => gap(end, stroke[0]!) <= reach)
   if (strokes.length === 1 && !isContinuing) {
     const fixed = redraw(strokes[0]!, drawing.isLoop, stroke, reach)
-    if (fixed) return { ...unpin(drawing), strokes: [fixed] }
+    if (fixed) return { ...unpin(drawing), strokes: [fixed], km: undefined }
   }
   const joined = first && last ? join(drawing, stroke, first, last, reach) : [stroke]
   return { strokes: joined, isLoop: false, name: '' }
 }
 
 function join({ strokes, start }: Drawing, stroke: Point[], first: Point, last: Point, reach: number): Point[][] {
-  const reversed = stroke.toReversed()
-  const flipped = backwards(strokes)
-  const options = [
-    { before: strokes, end: last, after: stroke },
-    { before: strokes, end: last, after: reversed },
-    { before: flipped, end: first, after: stroke },
-    { before: flipped, end: first, after: reversed },
-  ]
-  const { before, end, after } = options
-    // Tempat berangkat yang dipilih user hanya dilepas kalau goresannya memang meneruskan garis dari sana.
-    .filter((option, i) => i < 2 || !start || gap(option.end, option.after[0]!) <= reach)
+  const lines = [{ before: strokes, end: last }]
+  // Gambar yang terpasang di tempat mulai hanya disambung di ujungnya, supaya berangkatnya tetap dari sana.
+  if (!start) lines.push({ before: backwards(strokes), end: first })
+  const { before, end, after } = lines
+    .flatMap(line => [stroke, stroke.toReversed()].map(after => ({ ...line, after })))
     .reduce((best, option) => gap(option.end, option.after[0]!) < gap(best.end, best.after[0]!) ? option : best)
   if (gap(end, after[0]!) > reach) return [...before, after]
   return [...before.slice(0, -1), [...before.at(-1)!, ...after.slice(1)]]
@@ -237,6 +233,32 @@ export const transformPoint = ({ x, y }: Point, { pivot, dx, dy, angle, scale }:
 
 export function transform(drawing: Drawing, move: Move): Drawing {
   return { ...drawing, strokes: drawing.strokes.map(stroke => stroke.map(point => transformPoint(point, move))) }
+}
+
+/** Posisi lain untuk gambar yang sama. */
+export interface Placement {
+  move: Move
+  /** Titik di jalan tempat rutenya berangkat, kalau gambarnya terpasang di tempat mulai. */
+  start?: Point
+}
+
+/** Posisi gambarnya yang sekarang. */
+export const placementOf = ({ strokes, start }: Drawing): Placement =>
+  ({ move: { ...NO_MOVE, pivot: centerOf(boxOf(strokes)) }, start: start && strokes[0]![0]! })
+
+/** Gambarnya setelah pindah ke posisi itu. Garis tertutup bisa melewati tempat mulainya di bagian lain dari yang semula. */
+export function place(drawing: Drawing, { move, start }: Placement): Drawing {
+  const moved = transform(drawing, move)
+  return drawing.start && start ? pin(moved, drawing.start, Infinity, start) : moved
+}
+
+/** Perubahan ukuran sekecil ini biasanya tidak disengaja, misalnya karena gambarnya hanya ingin diputar. */
+const UNINTENDED = 0.08
+
+/** Digeser, diputar, atau dibesarkan dengan jari. Ukuran pilihan user menggantikan jarak yang tadinya diminta. */
+export function moveByHand(drawing: Drawing, move: Move): Drawing {
+  const isResized = Math.abs(move.scale - 1) > UNINTENDED
+  return transform(isResized ? { ...drawing, km: undefined } : drawing, move)
 }
 
 /** Panjang seluruh goresannya, tanpa sambungan. */

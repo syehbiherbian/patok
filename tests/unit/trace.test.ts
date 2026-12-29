@@ -28,7 +28,7 @@ describe('menjadikan garis gambar rute sungguhan', () => {
     ['mobil', 'auto', undefined],
   ] as const)('mode %s memakai profil %s', async (mode: Mode, costing, options) => {
     const { calls, options: io } = server(() => Response.json({ trip: trip(0, 4) }))
-    const result = await fetchTrace(mode, POINTS, io)
+    const result = await fetchTrace(mode, POINTS, false, io)
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe('https://rute.test/trace_route')
     expect(calls[0]!.body).toMatchObject({ costing, shape_match: 'map_snap' })
@@ -38,14 +38,23 @@ describe('menjadikan garis gambar rute sungguhan', () => {
 
   it('mengirim semua titiknya berurutan, tanpa angka yang tidak perlu', async () => {
     const { calls, options } = server(() => Response.json({ trip: trip(0, 4) }))
-    await fetchTrace('jalan', POINTS, options)
+    await fetchTrace('jalan', POINTS, false, options)
     expect(calls[0]!.body.shape).toHaveLength(5)
     expect(calls[0]!.body.shape[1]).toEqual({ lat: -6.199, lon: 106.812346 })
   })
 
+  it('garis dari petak yang kasar boleh sedikit lebih jauh dari jalannya', async () => {
+    const { calls, options } = server(() => Response.json({ trip: trip(0, 4) }))
+    await fetchTrace('jalan', POINTS, false, options)
+    await fetchTrace('jalan', POINTS, true, options)
+    const [near, far] = calls.map(call => call.body.trace_options)
+    expect(far.search_radius).toBeGreaterThan(near.search_radius)
+    expect(far.gps_accuracy).toBeGreaterThan(near.gps_accuracy)
+  })
+
   it('mengembalikan tiap bagian kalau rutenya terputus', async () => {
     const { options } = server(() => Response.json({ trip: trip(0, 1), alternates: [{ trip: trip(2, 4, 0.7) }] }))
-    const result = await fetchTrace('motor', POINTS, options)
+    const result = await fetchTrace('motor', POINTS, false, options)
     expect(result.ok && result.parts.map(({ from, to, route }) => [from, to, route.distanceKm])).toEqual([[0, 1, 1.5], [2, 4, 0.7]])
   })
 
@@ -58,7 +67,7 @@ describe('menjadikan garis gambar rute sungguhan', () => {
     [999, 'network'],
   ])('menyebutkan sebabnya untuk kode %i', async (error_code, reason) => {
     const { calls, options } = server(() => Response.json({ error_code }, { status: 400 }))
-    expect(await fetchTrace('jalan', POINTS, options)).toMatchObject({ ok: false, reason })
+    expect(await fetchTrace('jalan', POINTS, false, options)).toMatchObject({ ok: false, reason })
     expect(calls).toHaveLength(1)
   })
 
@@ -67,6 +76,6 @@ describe('menjadikan garis gambar rute sungguhan', () => {
     ['jawabannya rusak', () => new Response('<html>'), 'network'],
     ['koneksi putus', () => { throw new TypeError('Failed to fetch') }, 'network'],
   ])('%s', async (_, answer, reason) => {
-    expect(await fetchTrace('jalan', POINTS, server(answer).options)).toEqual({ ok: false, reason })
+    expect(await fetchTrace('jalan', POINTS, false, server(answer).options)).toEqual({ ok: false, reason })
   })
 })

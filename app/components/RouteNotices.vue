@@ -2,6 +2,7 @@
 import type { Planner } from '~/lib/planner'
 import { formatKm } from '~/lib/format'
 import { MODE_LABEL } from '~/lib/modes'
+import { MAX_KM } from '~/lib/sketch/distance'
 
 const props = defineProps<{ planner: Planner }>()
 const { mode, link, drawing, route, routeProblem, retry } = props.planner
@@ -31,7 +32,7 @@ const failure = computed((): { title: string, text: string, canRetry: boolean } 
         canRetry: false,
       }
     case 'too-big':
-      return { title: 'Gambarnya terlalu besar', text: 'Ubah gambarnya, lalu perkecil.', canRetry: false }
+      return { title: 'Rutenya terlalu panjang', text: `Paling jauh ${MAX_KM} km. Ubah gambarnya, lalu kurangi jaraknya.`, canRetry: false }
     case 'no-path':
       if (drawing.value) {
         return {

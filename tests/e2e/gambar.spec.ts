@@ -16,6 +16,9 @@ test.use({
 
 const likeness = (page: Page) => page.getByText(/^Mirip \d+%$/)
 const post = (page: Page) => page.locator('.patok-body:visible').last()
+/** Jarak di patoknya sesuai dengan yang diminta, selisihnya di bawah 5 persen. */
+const expectKm = (page: Page, km: number) =>
+  expect.poll(async () => Math.abs(Number((await post(page).innerText()).replace(',', '.')) / km - 1)).toBeLessThan(0.05)
 
 async function startDrawing(page: Page, mode = 'Jalan kaki') {
   await page.goto('/')
@@ -43,6 +46,14 @@ async function drawSquare(page: Page, isTouch: boolean, size = 150) {
   await drag(page, [...points, [left, top]], isTouch)
   await expect(likeness(page)).toBeVisible()
   return { x: left, y: top }
+}
+
+/** Memilih bentuk siap pakai. Kalau `km` tidak diisi, gambarnya sebesar layar. */
+async function pickShape(page: Page, name: string, km = '') {
+  await page.getByRole('button', { name: 'Bentuk' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pilih bentuk' })
+  await dialog.getByLabel('Jarak rute').fill(km)
+  await dialog.getByRole('button', { name }).click()
 }
 
 const finish = async (page: Page) => {
@@ -122,8 +133,7 @@ test('kalau server menolak, sebabnya ditampilkan tanpa mencoba mode lain, dan ga
 test('bentuk siap pakai langsung ditaruh di posisi yang pas, dan posisinya bisa dipilih', async ({ page }) => {
   const { traceCalls, problems } = await fakeServers(page, { streets: () => true })
   await openBoard(page)
-  await page.getByRole('button', { name: 'Bentuk' }).click()
-  await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Kucing' }).click()
+  await pickShape(page, 'Kucing')
   await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
   await finish(page)
   expect((await downloadGpx(page)).name).toBe('kucing-jalan.gpx')
@@ -257,7 +267,24 @@ test('kalau data jalannya gagal diunduh, sebabnya disebutkan dan bisa dicoba lag
   isUp = true
   await page.getByRole('button', { name: 'Coba lagi' }).click()
   await expect(likeness(page)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Cari posisi pas' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /^(Cari posisi pas|Posisi berikutnya)$/ })).toBeEnabled()
+})
+
+test('rute berjarak dimulai dari tengah layar, dan jaraknya tetap dicari setelah koneksinya kembali', async ({ page }) => {
+  let isUp = true
+  const { traceCalls } = await fakeServers(page, { streets: () => isUp })
+  await openBoard(page)
+  isUp = false
+  await pickShape(page, 'Bintang', '42,195 km')
+  await expect(page.getByText('Data jalannya gagal diunduh')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Jadikan rute' })).toBeDisabled()
+  isUp = true
+  await page.getByRole('button', { name: 'Coba lagi' }).click()
+  await expect(likeness(page)).toBeVisible()
+  await expectKm(page, 42.195)
+  await finish(page)
+  await expect.poll(() => traceCalls.length).toBe(1)
+  expect(Math.abs((traceCalls[0]!.shape.length - 1) * 0.2 / 42.195 - 1)).toBeLessThan(0.05)
 })
 
 test('rute dari link menggantikan rute dari gambar sepenuhnya', async ({ page, isMobile }) => {
@@ -325,8 +352,7 @@ test.describe('tempat mulai', () => {
     await startFrom(page, /^Alun-Alun Bandung/, 'Sepeda')
     await expect(page.getByRole('heading', { name: 'Mulai dari Alun-Alun Bandung' })).toBeVisible()
     await expect(marker(page)).toHaveAccessibleName('A: Alun-Alun Bandung')
-    await page.getByRole('button', { name: 'Bentuk' }).click()
-    await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Kucing' }).click()
+    await pickShape(page, 'Kucing')
     await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
     await finish(page)
     await expectStartAt(ALUN_ALUN, traceCalls, 1)
@@ -346,6 +372,39 @@ test.describe('tempat mulai', () => {
     await finish(page)
     await expectStartAt(ALUN_ALUN, traceCalls, 2)
     expect(traceCalls[1]!.shape).not.toEqual(traceCalls[0]!.shape)
+    expect(problems).toEqual([])
+  })
+
+  test('rutenya sepanjang yang diketik, dan jaraknya bisa diubah lewat patoknya', async ({ page }) => {
+    const { traceCalls, problems } = await fakeServers(page, { streets: () => true })
+    await startFrom(page, /^Alun-Alun Bandung/, 'Sepeda')
+    await pickShape(page, 'Hati', '100')
+    // Hasil pertamanya sudah bisa dipakai, walaupun posisi yang lebih mirip masih dicari.
+    await expect(likeness(page)).toBeVisible()
+    await expectKm(page, 100)
+    await expect(marker(page)).toBeInViewport()
+    await finish(page)
+    await expect.poll(() => traceCalls.length).toBe(1)
+    // Untuk rute panjang, titik yang dikirim ke server berjarak 250 m.
+    expect(Math.abs((traceCalls[0]!.shape.length - 1) * 0.25 / 100 - 1)).toBeLessThan(0.05)
+    expect((await downloadGpx(page)).name).toBe('hati-dari-alun-alun-bandung-sepeda.gpx')
+
+    await page.getByRole('button', { name: 'Ubah gambar' }).click()
+    await page.getByRole('button', { name: /^Ubah jarak, sekarang [\d,]+ km$/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Ubah jarak' })
+    const field = dialog.getByLabel('Jarak rute')
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue('100')
+    await field.fill('201')
+    await expect(dialog.getByText('Isi 1 sampai 200 km.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Ubah jarak' })).toBeDisabled()
+    await field.fill('12,5')
+    await field.press('Enter')
+    await expectKm(page, 12.5)
+    await expect(likeness(page)).toBeVisible()
+    await finish(page)
+    await expectStartAt(ALUN_ALUN, traceCalls, 2)
+    expect(Math.abs((traceCalls[1]!.shape.length - 1) * 0.1 / 12.5 - 1)).toBeLessThan(0.05)
     expect(problems).toEqual([])
   })
 
@@ -428,9 +487,8 @@ test.describe('tempat mulai', () => {
     test('rutenya berangkat dari sana, tapi lokasinya tidak ditulis di GPX', async ({ page }) => {
       const { traceCalls } = await fakeServers(page, { streets: () => true })
       await openBoard(page)
-      await expect(page.getByRole('heading', { name: 'Mulai dari Lokasi saya' })).toBeVisible()
-      await page.getByRole('button', { name: 'Bentuk' }).click()
-      await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Hati' }).click()
+      await expect(page.getByRole('heading', { name: 'Mulai dari lokasi Anda' })).toBeVisible()
+      await pickShape(page, 'Hati')
       await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
       await finish(page)
       await expectStartAt(ALUN_ALUN, traceCalls, 1)

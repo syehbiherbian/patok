@@ -15,7 +15,8 @@ export function labelStops(stops: Stop[]): string[] {
 }
 
 /** Lokasi yang dibaca dari perangkatnya tidak punya nama. */
-export const startLabel = (place: StartPlace) => place.name || 'Lokasi saya'
+export const startLabel = ({ name }: StartPlace) => name || 'Lokasi saya'
+export const startingFrom = ({ name }: StartPlace) => `Mulai dari ${name || 'lokasi Anda'}`
 
 /** Huruf titik utama, sama seperti di Google Maps. Titik geser tidak punya huruf. */
 export function stopLetters(stops: Stop[]): (string | null)[] {

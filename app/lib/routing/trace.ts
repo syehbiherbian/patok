@@ -13,18 +13,24 @@ export interface TracePart {
 
 export type TraceResult = { ok: true, parts: TracePart[] } | RouteFailure
 
+/** Dalam meter. Garis dari petak yang kasar sudah disederhanakan, jadi server mencari jalannya sedikit lebih jauh. */
+const MATCHING = {
+  exact: { search_radius: 20, gps_accuracy: 5 },
+  rough: { search_radius: 35, gps_accuracy: 10 },
+}
+
 type TracedTrip = ValhallaTrip & { locations: { original_index: number }[] }
 
 /**
  * Menjadikan garis dari gambar rute sungguhan untuk mode ini, lengkap dengan ketinggian dan aturan
  * beloknya. Kalau ada belokan yang dilarang, server memutusnya di situ dan bagiannya jadi lebih dari satu.
  */
-export async function fetchTrace(mode: Mode, points: LatLon[], options: RoutingOptions): Promise<TraceResult> {
+export async function fetchTrace(mode: Mode, points: LatLon[], isRough: boolean, options: RoutingOptions): Promise<TraceResult> {
   try {
     const response = await askValhalla('trace_route', mode, {
       shape: points.map(({ lat, lon }) => ({ lat: round(lat), lon: round(lon) })),
       shape_match: 'map_snap',
-      trace_options: { search_radius: 20, gps_accuracy: 5 },
+      trace_options: isRough ? MATCHING.rough : MATCHING.exact,
       units: 'kilometers',
       directions_type: 'none',
       elevation_interval: ELEVATION_INTERVAL_M,

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Drawing } from '~/lib/sketch/drawing'
 import type { Mode, RoadsResult, Route, RouteRequest, RouteResult } from '~/lib/types'
+import type { DrawnResult } from '~/lib/planner'
 import { createPlanner } from '~/lib/planner'
 import { PARIS_WALK, PERTH_NO_COORDS } from '../fixtures/links'
 
@@ -31,7 +32,7 @@ function setup(
   answer: (request: RouteRequest) => RouteResult | Promise<RouteResult> = r => ({ ok: true, route: routeFor(r) }),
   hold: () => Promise<void> = async () => {},
   roads: (route: Route) => RoadsResult | Promise<RoadsResult> = () => ROADS,
-  draw: (mode: Mode) => RouteResult | Promise<RouteResult> = mode => ({ ok: true, route: routeFor({ mode, stops: [{ pos: TITIK, via: false }] }) }),
+  draw: (mode: Mode) => DrawnResult | Promise<DrawnResult> = mode => ({ ok: true, route: routeFor({ mode, stops: [{ pos: TITIK, via: false }] }) }),
 ) {
   const requests: RouteRequest[] = []
   const expanded: string[] = []
@@ -483,6 +484,18 @@ describe('rute dari gambar', () => {
     expect(planner.route.value?.mode).toBe('mobil')
   })
 
+  it('kalau ukurannya dipaskan untuk mode itu, gambar itulah yang dipakai seterusnya', async () => {
+    const smaller = { ...HATI, name: 'Hati kecil' }
+    const { planner, drawn } = await draw('jalan', undefined, undefined, undefined, mode =>
+      ({ ok: true, route: routeFor({ mode, stops: [{ pos: TITIK, via: false }] }), drawing: mode === 'mobil' ? smaller : undefined }))
+    await planner.finishDrawing(HATI)
+    expect(planner.drawing.value).toBe(HATI)
+    await planner.chooseMode('mobil')
+    expect(planner.drawing.value).toBe(smaller)
+    await planner.chooseMode('motor')
+    expect(drawn.map(call => call.drawing.name)).toEqual(['Hati', 'Hati', 'Hati kecil'])
+  })
+
   it('membuang rutenya saat gambarnya dibuka lagi', async () => {
     const { planner } = await draw('jalan')
     await planner.finishDrawing(HATI)
@@ -494,7 +507,7 @@ describe('rute dari gambar', () => {
   })
 
   it('mengabaikan jawaban yang datang setelah gambarnya dibuka lagi', async () => {
-    let reply = (_: RouteResult) => {}
+    let reply = (_: DrawnResult) => {}
     const { planner } = await draw('jalan', undefined, undefined, undefined, () => new Promise(resolve => reply = resolve))
     const waiting = planner.finishDrawing(HATI)
     planner.editDrawing()

@@ -4,7 +4,7 @@
 
 Mengubah link rute Google Maps jadi file GPX tanpa mengubah mode perjalanannya. Jalan kaki tetap jalan kaki, motor tetap motor.
 
-Rutenya juga bisa digambar sendiri. Coretan bebas, bentuk siap pakai, dan tulisan dicarikan jalan yang mengikutinya.
+Rutenya juga bisa digambar sendiri. Coretan bebas, bentuk siap pakai, dan tulisan dicarikan jalan yang mengikutinya, mulai dari landmark yang Anda cari. Jaraknya bisa ditentukan, sampai 200 km.
 
 ## Menjalankan
 
@@ -78,8 +78,8 @@ npm run test:e2e    # alur di browser, sekitar dua menit
 Server publik FOSSGIS cukup untuk dipakai sendiri dan teman. Batasnya:
 
 - Paling banyak 10 titik per rute, termasuk titik awal, tujuan, dan titik geser.
-- Jalan kaki sampai 100 km, sepeda sampai 150 km.
-- Rata-rata 10 permintaan per menit untuk seluruh pengunjung situs. Tiap geseran garis adalah satu permintaan, begitu juga tiap kali tipe jalan dibuka. Rute dari gambar butuh satu sampai tiga permintaan, dan menggambarnya sendiri tidak memakai server ini.
+- Rute dari link: jalan kaki sampai 100 km, sepeda sampai 150 km. Rute dari gambar: sampai 200 km untuk semua mode.
+- Rata-rata 10 permintaan per menit untuk seluruh pengunjung situs. Tiap geseran garis adalah satu permintaan, begitu juga tiap kali tipe jalan dibuka. Rute dari gambar butuh satu sampai tiga permintaan, atau sampai tujuh kalau panjangnya di atas 30 km dan terputus-putus. Menggambarnya sendiri tidak memakai server ini.
 - Tidak untuk situs yang ramai, dan tidak boleh jadi bagian utama layanan komersial. [Aturan lengkapnya](https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/).
 
 Di server Valhalla sendiri, batas-batas itu bisa diatur. Di situs ini cukup ganti `NUXT_PUBLIC_ROUTING_URL`.

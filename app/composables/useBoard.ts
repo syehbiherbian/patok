@@ -1,6 +1,5 @@
-import type { Ref } from 'vue'
-import type { Mode } from '~/lib/types'
-import type { SnapAsk, SpotsAsk } from '~/lib/sketch/client'
+import type { Planner } from '~/lib/planner'
+import type { SnapAsk } from '~/lib/sketch/client'
 import { createBoard } from '~/lib/sketch/board'
 import { createSketchClient } from '~/lib/sketch/client'
 import SketchWorker from '~/lib/sketch/worker?worker'
@@ -28,8 +27,8 @@ function animate(step: (share: number) => void) {
   })
 }
 
-export const useBoard = (mode: Readonly<Ref<Mode | null>>) => createBoard(mode, {
+export const useBoard = ({ mode, drawing }: Planner) => createBoard(mode, drawing, {
   snap: snapInWorker,
-  findSpots: (ask: SpotsAsk) => worker().findSpots(ask),
+  findSpots: (ask, onBetter) => worker().findSpots(ask, onBetter),
   animate,
 })

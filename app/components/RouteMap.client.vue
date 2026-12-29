@@ -24,6 +24,8 @@ const DRAWN_PADDING = { top: 52, right: 40, bottom: 34, left: 28 }
 /** Tinggi satu patok di layar, dan setengah lebarnya. */
 const POST_PX = { height: 50, side: 18 }
 const REVEAL_MS = 1100
+/** Gambar yang lebih kecil dari bagian layar ini sulit dilihat jalan-jalannya. */
+const TOO_SMALL = 0.35
 
 const props = defineProps<{
   route: Route | null
@@ -65,14 +67,17 @@ const toLngLat = ({ lat, lon }: LatLon): [number, number] => [lon, lat]
 
 defineExpose({
   zoom,
-  /** Bagian peta yang tidak tertutup apa pun, di bidang gambar. */
-  view: clearView,
+  /** Bagian peta yang tidak tertutup apa pun, di bidang gambar. Kalau petanya masih terbang, ditunggu sampai diam. */
+  async view() {
+    if (map!.isMoving()) await map!.once('moveend')
+    return clearView()
+  },
   center: () => toLatLon(map!.getCenter()),
   isVisible: (pos: LatLon) => map!.getBounds().contains(toLngLat(pos)),
   goTo: (pos: LatLon, zoom = 16) => map?.flyTo({ center: toLngLat(pos), zoom, duration: 1400 }),
   goToArea: ([west, north, east, south]: [number, number, number, number]) =>
     map?.fitBounds([west, south, east, north], { padding: PADDING, duration: 1400 }),
-  /** Menggeser kamera kalau ada bagian gambar yang tidak terlihat. */
+  /** Menggeser kamera kalau ada bagian gambar yang tidak terlihat, atau kalau gambar yang baru ditaruh tampak terlalu kecil. */
   showSketch,
 })
 
@@ -150,11 +155,15 @@ function clearView(): Box {
   return { left: a.x, top: a.y, right: b.x, bottom: b.y }
 }
 
-function showSketch() {
+function showSketch(isResized = false) {
   if (!map || !props.board || props.board.isEmpty.value) return
+  // Posisi baru bisa ketemu saat user sedang menggeser petanya sendiri. Petanya jangan direbut dari jarinya.
+  if (map.dragPan.isActive() || map.touchZoomRotate.isActive()) return
   const view = clearView()
   const { left, top, right, bottom } = sketchBox(props.board, pixelsPerUnit(map.getZoom()))
-  if (left < view.left || top < view.top || right > view.right || bottom > view.bottom) {
+  const isOutside = left < view.left || top < view.top || right > view.right || bottom > view.bottom
+  const share = Math.max((right - left) / (view.right - view.left), (bottom - top) / (view.bottom - view.top))
+  if (isOutside || (isResized && share < TOO_SMALL)) {
     fit([fromPlane({ x: left, y: top }), fromPlane({ x: right, y: bottom })])
   }
 }

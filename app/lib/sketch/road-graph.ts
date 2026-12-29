@@ -1,29 +1,42 @@
 import type { Mode } from '../types'
 import type { Road } from './roads'
-import { TILE_UNITS } from './plane'
+import { TILE_UNITS, TILE_ZOOM, tileScale } from './plane'
 import { levelOf, MOTORWAY_RELUCTANCE, oneWay, reluctance } from './roads'
 
-/** Panjang satu potongan jalan, dalam satuan bidang. Sekitar 20 meter. */
+// Semuanya dalam satuan petak, jadi di petak yang lebih kasar jaraknya ikut lebih jauh.
+/** Panjang satu potongan jalan. Sekitar 20 meter di zoom 14. */
 const PIECE = 34
 /** Titik yang lebih dekat dari ini dianggap satu persimpangan. Sekitar satu meter, sebesar pembulatan petak. */
 const JOIN = 1.6
+/** Di petak yang lebih kasar garisnya disederhanakan, jadi ujung jalan bisa sedikit lepas dari jalan yang ditemuinya. */
+const JOIN_COARSE = 2.5
 /** Di perbatasan petak, jalan yang sama bisa bergeser sedikit lebih jauh karena dipotong dua kali. */
 const JOIN_BORDER = 4
 const CELL = 64
 const CELLS = TILE_UNITS / CELL
+/** Jumlah potongan paling banyak di satu kantong, sekitar 12 km. */
+const POCKET = 600
 
 /**
  * Jaringan jalan untuk satu mode, dibangun petak demi petak. Tiap jalan dipecah jadi potongan pendek
  * berarah. Isinya larik angka biasa supaya pencocokan cukup cepat untuk mengikuti jari.
+ *
+ * Petak yang lebih kasar dari zoom 14 hanya memuat jalan yang cukup besar. Jalan buntunya dibuang,
+ * karena rute sejauh itu tidak mungkin masuk ke sana. Koordinatnya tetap di bidang yang sama.
  */
 export class RoadGraph {
   readonly mode: Mode
+  readonly zoom: number
+  /** Satu satuan petaknya dalam satuan bidang. */
+  readonly scale: number
   /** Bertambah tiap ada petak baru. */
   version = 0
 
   nodeCount = 0
   /** Potongan pertama yang keluar dari simpul ini, lalu diteruskan `nextOut`. -1 berarti habis. */
   firstOut = new Int32Array(1024)
+  /** Sama, untuk potongan yang masuk ke simpul ini. */
+  private firstIn = new Int32Array(1024)
   /** Kelompok jalan yang saling tersambung, disimpan sebagai pohon (union-find). */
   private readonly group: number[] = []
   /** Panjang seluruh jalan di kelompoknya. Hanya benar di akar pohonnya. */
@@ -33,6 +46,7 @@ export class RoadGraph {
   tail = new Int32Array(1024)
   head = new Int32Array(1024)
   nextOut = new Int32Array(1024)
+  private nextIn = new Int32Array(1024)
   /** Potongan yang sama ke arah sebaliknya, atau -1 kalau satu arah. */
   twin = new Int32Array(1024)
   length = new Float64Array(1024)
@@ -54,8 +68,14 @@ export class RoadGraph {
   private readonly tiles = new Set<string>()
   private readonly border = new Map<string, number[]>()
 
-  constructor(mode: Mode) {
+  constructor(mode: Mode, zoom = TILE_ZOOM) {
     this.mode = mode
+    this.zoom = zoom
+    this.scale = tileScale(zoom)
+  }
+
+  get tileCount() {
+    return this.tiles.size
   }
 
   hasTile(x: number, y: number) {
@@ -66,13 +86,16 @@ export class RoadGraph {
     if (this.hasTile(tileX, tileY)) return
     this.tiles.add(`${tileX}/${tileY}`)
     this.version++
-    const net = joinRoads(roads, this.mode)
+    const isCoarse = this.zoom < TILE_ZOOM
+    const net = joinRoads(roads, this.mode, isCoarse ? JOIN_COARSE : JOIN)
+    if (isCoarse) dropDeadEnds(net)
     const known = new Int32Array(net.x.length).fill(-1)
+    const [left, top] = [tileX * TILE_UNITS, tileY * TILE_UNITS]
     const nodeOf = (raw: number) => {
-      if (known[raw]! < 0) known[raw] = this.placeNode(tileX, tileY, net.x[raw]!, net.y[raw]!)
+      if (known[raw]! < 0) known[raw] = this.placeNode(left, top, net.x[raw]!, net.y[raw]!)
       return known[raw]!
     }
-    for (const chain of chains(net)) this.addChain(net, chain, tileX * TILE_UNITS, tileY * TILE_UNITS, nodeOf)
+    for (const chain of chains(net)) this.addChain(net, chain, left, top, nodeOf)
   }
 
   /** Bentuk satu potongan, ditambahkan ke `out` sebagai pasangan x, y. Titik pertamanya bisa dilewati. */
@@ -89,6 +112,25 @@ export class RoadGraph {
   /** Panjang seluruh jalan yang tersambung dengan simpul ini. Yang pendek biasanya jalan dalam kompleks. */
   reach(node: number) {
     return this.groupLength[this.rootOf(node)]!
+  }
+
+  /**
+   * Kantong adalah sekumpulan jalan yang hanya bisa ditinggalkan atau hanya bisa dimasuki, misalnya
+   * jalan di dalam taman yang gerbangnya searah. Isinya semua potongan yang senasib dengan potongan
+   * ini, atau kosong kalau dari sini bisa pergi jauh lalu kembali.
+   */
+  pocketOf(arc: number): number[] {
+    const { tail, head, firstIn, nextIn, firstOut, nextOut } = this
+    for (const [node, first, next] of [[tail, firstIn, nextIn], [head, firstOut, nextOut]] as const) {
+      const found = new Set([arc])
+      // Yang baru ditambahkan ikut dikunjungi.
+      for (const at of found) {
+        if (found.size > POCKET) break
+        for (let near = first[node[at]!]!; near >= 0; near = next[near]!) found.add(near)
+      }
+      if (found.size <= POCKET) return [...found]
+    }
+    return []
   }
 
   /** Jenis jalannya tidak disimpan, tapi untuk kendaraan hanya jalan tol yang keengganannya sebesar ini. */
@@ -108,9 +150,9 @@ export class RoadGraph {
     return root
   }
 
-  private placeNode(tileX: number, tileY: number, x: number, y: number) {
-    const worldX = tileX * TILE_UNITS + x
-    const worldY = tileY * TILE_UNITS + y
+  private placeNode(left: number, top: number, x: number, y: number) {
+    const worldX = left + x
+    const worldY = top + y
     const onSide = x === 0 || x === TILE_UNITS
     if (!onSide && y !== 0 && y !== TILE_UNITS) return this.addNode()
     // Simpul di tepi petak dicari pasangannya di petak sebelah.
@@ -128,24 +170,28 @@ export class RoadGraph {
 
   private addNode() {
     const node = this.nodeCount++
-    if (node === this.firstOut.length) this.firstOut = grow(this.firstOut)
+    if (node === this.firstOut.length) {
+      this.firstOut = grow(this.firstOut)
+      this.firstIn = grow(this.firstIn)
+    }
     this.firstOut[node] = -1
+    this.firstIn[node] = -1
     this.group.push(node)
     this.groupLength.push(0)
     return node
   }
 
   /** Memecah jalan tanpa persimpangan jadi potongan yang sama panjang. */
-  private addChain(net: RawNet, chain: Chain, originX: number, originY: number, nodeOf: (raw: number) => number) {
+  private addChain(net: RawNet, chain: Chain, left: number, top: number, nodeOf: (raw: number) => number) {
     const { nodes, weights, forward, backward } = chain
-    const xs = nodes.map(node => originX + net.x[node]!)
-    const ys = nodes.map(node => originY + net.y[node]!)
+    const xs = nodes.map(node => (left + net.x[node]!) * this.scale)
+    const ys = nodes.map(node => (top + net.y[node]!) * this.scale)
     const travelled = [0]
     for (let i = 1; i < nodes.length; i++) travelled.push(travelled[i - 1]! + Math.hypot(xs[i]! - xs[i - 1]!, ys[i]! - ys[i - 1]!))
     const total = travelled.at(-1)!
     if (total === 0) return
     const isLoop = nodes[0] === nodes.at(-1)
-    const pieces = Math.max(isLoop ? 3 : 1, Math.round(total / PIECE))
+    const pieces = Math.max(isLoop ? 3 : 1, Math.round(total / this.scale / PIECE))
 
     let from = nodeOf(nodes[0]!)
     let next = 1
@@ -204,6 +250,8 @@ export class RoadGraph {
     this.head[arc] = head
     this.nextOut[arc] = this.firstOut[tail]!
     this.firstOut[tail] = arc
+    this.nextIn[arc] = this.firstIn[head]!
+    this.firstIn[head] = arc
     this.length[arc] = length
     this.cost[arc] = cost
     this.headX[arc] = x
@@ -221,6 +269,7 @@ export class RoadGraph {
     this.tail = grow(this.tail)
     this.head = grow(this.head)
     this.nextOut = grow(this.nextOut)
+    this.nextIn = grow(this.nextIn)
     this.twin = grow(this.twin)
     this.length = grow(this.length)
     this.cost = grow(this.cost)
@@ -272,7 +321,7 @@ interface Chain {
  * Petak peta tidak menandai persimpangan, jadi dicari dari bentuknya: ujung jalan yang menyentuh jalan
  * lain, dan dua jalan setingkat yang berpotongan.
  */
-function joinRoads(roads: Road[], mode: Mode): RawNet {
+function joinRoads(roads: Road[], mode: Mode, join: number): RawNet {
   const ax: number[] = []
   const ay: number[] = []
   const bx: number[] = []
@@ -307,12 +356,12 @@ function joinRoads(roads: Road[], mode: Mode): RawNet {
   const cells: number[][] = Array.from({ length: CELLS * CELLS }, () => [])
   const column = (value: number) => Math.min(CELLS - 1, Math.max(0, Math.floor(value / CELL)))
   for (let s = 0; s < count; s++) {
-    const [left, right] = [column(Math.min(ax[s]!, bx[s]!) - JOIN), column(Math.max(ax[s]!, bx[s]!) + JOIN)]
-    const [top, bottom] = [column(Math.min(ay[s]!, by[s]!) - JOIN), column(Math.max(ay[s]!, by[s]!) + JOIN)]
+    const [left, right] = [column(Math.min(ax[s]!, bx[s]!) - join), column(Math.max(ax[s]!, bx[s]!) + join)]
+    const [top, bottom] = [column(Math.min(ay[s]!, by[s]!) - join), column(Math.max(ay[s]!, by[s]!) + join)]
     for (let row = top; row <= bottom; row++) for (let col = left; col <= right; col++) cells[row * CELLS + col]!.push(s)
   }
 
-  const isNear = (x1: number, y1: number, x2: number, y2: number) => (x1 - x2) ** 2 + (y1 - y2) ** 2 <= JOIN * JOIN
+  const isNear = (x1: number, y1: number, x2: number, y2: number) => (x1 - x2) ** 2 + (y1 - y2) ** 2 <= join * join
 
   /** Memotong jalan lain yang disentuh titik ini di tengah-tengahnya. */
   const touch = (x: number, y: number, own: number, isRoadEnd: boolean) => {
@@ -361,7 +410,7 @@ function joinRoads(roads: Road[], mode: Mode): RawNet {
 
   const net: RawNet = { x: [], y: [], edgesAt: [], a: [], b: [], weight: [], forward: [], backward: [] }
   const nodeCells = new Map<number, number[]>()
-  const nodeCell = (x: number, y: number) => (Math.floor(y / JOIN) + 1) * 8192 + Math.floor(x / JOIN) + 1
+  const nodeCell = (x: number, y: number) => (Math.floor(y / join) + 1) * 8192 + Math.floor(x / join) + 1
   const nodeAt = (x: number, y: number) => {
     const home = nodeCell(x, y)
     for (let row = -8192; row <= 8192; row += 8192) {
@@ -419,14 +468,34 @@ function joinRoads(roads: Road[], mode: Mode): RawNet {
   return net
 }
 
+/** Simpul di tepi petak masih bisa bersambung ke petak sebelahnya. */
+const isOnBorder = ({ x, y }: RawNet, node: number) => x[node] === 0 || y[node] === 0 || x[node] === TILE_UNITS || y[node] === TILE_UNITS
+
+/** Membuang jalan buntu dari ujungnya, terus sampai bertemu jalan yang tidak buntu. */
+function dropDeadEnds(net: RawNet) {
+  const { edgesAt, a, b } = net
+  const isDeadEnd = (node: number) => edgesAt[node]!.length === 1 && !isOnBorder(net, node)
+  const waiting = edgesAt.flatMap((_, node) => isDeadEnd(node) ? [node] : [])
+  while (waiting.length > 0) {
+    const node = waiting.pop()!
+    // Ruasnya bisa sudah dibuang dari ujung yang lain.
+    const edge = edgesAt[node]![0]
+    if (edge === undefined) continue
+    const next = a[edge] === node ? b[edge]! : a[edge]!
+    edgesAt[node] = []
+    edgesAt[next] = edgesAt[next]!.filter(other => other !== edge)
+    if (isDeadEnd(next)) waiting.push(next)
+  }
+}
+
 /** Rangkaian ruas di antara dua persimpangan. Simpul yang hanya berupa belokan ikut terangkai. */
 function* chains(net: RawNet): Generator<Chain> {
-  const { x, y, edgesAt, a, b, weight, forward, backward } = net
+  const { x, edgesAt, a, b, weight, forward, backward } = net
   const leaves = (edge: number, node: number) => a[edge] === node ? forward[edge]! : backward[edge]!
   const arrives = (edge: number, node: number) => a[edge] === node ? backward[edge]! : forward[edge]!
   const other = (edge: number, node: number) => a[edge] === node ? b[edge]! : a[edge]!
   const isBend = edgesAt.map((edges, node) => {
-    if (edges.length !== 2 || x[node] === 0 || y[node] === 0 || x[node] === TILE_UNITS || y[node] === TILE_UNITS) return false
+    if (edges.length !== 2 || isOnBorder(net, node)) return false
     const [first, second] = edges as [number, number]
     return leaves(first, node) === arrives(second, node) && arrives(first, node) === leaves(second, node)
   })

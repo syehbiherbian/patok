@@ -1,12 +1,13 @@
 import type { Mode } from '../types'
-import type { Drawing } from './drawing'
+import type { Box, Drawing } from './drawing'
 import type { Guide } from './guide'
 import type { Step, Tuning } from './match'
 import type { Point } from './plane'
 import type { Road } from './roads'
+import { boxOf } from './drawing'
 import { makeGuide, turnGuide } from './guide'
 import { Matcher } from './match'
-import { metersPerUnit } from './plane'
+import { metersPerUnit, TILE_ZOOM, tileScale } from './plane'
 import { RoadGraph } from './road-graph'
 import { similarity } from './similarity'
 
@@ -18,44 +19,94 @@ export interface Snap {
   similarity: number
 }
 
+/** Rute yang sudah ditemukan, dan kotak gambarnya waktu itu. */
+interface Known {
+  arcs: number[]
+  similarity: number
+  box: Box
+}
+
 /**
  * Toleransi mengikuti ukuran gambar, supaya hati 1 km dan hati 10 km sama-sama terbaca sebagai hati.
  * Kalau terlalu kecil untuk gambar besar, memutari bandara atau hutan jadi terlalu mahal dan rutenya mentok.
+ * Batasnya untuk petak zoom 14, dan ikut membesar di petak yang lebih kasar.
  */
 const TOLERANCE_SHARE = 0.025
 const TOLERANCE_M = { min: 20, max: 300 }
 
-const NARROW_M = 700
 /**
- * Dicoba berurutan sampai bentuknya jadi. Yang lebih lebar untuk sungai, rel, lembah, dan jalan besar
- * searah, yang baru bisa diseberangi setelah memutar jauh.
+ * Jarak yang mengikuti ukuran gambar: sekian kali toleransinya, tapi paling sedikit sekian meter.
+ * Sungai dan jalan besar di kota lebarnya tetap, sedangkan di gambar puluhan kilometer halangannya
+ * gunung dan hutan, jadi jalan memutarnya juga jauh lebih panjang.
  */
-const WIDE_M = [4500, 18_000, 60_000]
+interface Reach {
+  m: number
+  tolerances: number
+}
+
+/** Jalan di kiri dan kanan garisnya yang ikut dimuat. */
+const MARGIN: Reach = { m: 400, tolerances: 4.4 }
+const NARROW: Reach = { m: 700, tolerances: 2.4 }
+/**
+ * Lebar pencariannya, dicoba berurutan sampai bentuknya jadi. Yang lebih lebar untuk sungai, rel, lembah,
+ * dan jalan besar searah, yang baru bisa diseberangi setelah memutar jauh.
+ */
+const WIDE: [Reach, Reach, Reach] = [{ m: 4500, tolerances: 32 }, { m: 18_000, tolerances: 60 }, { m: 60_000, tolerances: 200 }]
+/** Kalau dengan itu pun rutenya mentok, misalnya di pegunungan. Ini paling lama, jadi hanya kalau perlu. */
+const LAST_RESORT: Reach = { m: 0, tolerances: 880 }
+/** Selisih yang masih wajar untuk menyambung ujung gambar tertutup. */
+const CLOSING: Reach = { m: 1500, tolerances: 5.6 }
 /** Di bawah ini bentuknya sudah sulit dikenali. */
 export const RECOGNIZABLE = 0.55
 /** Di bawah ini masih layak dicari jalan lain, asal gambarnya tidak sedang digeser. */
 const GOOD = 0.72
-/** Titik dari server berjarak 100 m, jadi lingkarannya harus menutupi jalan di antaranya. */
+/** Untuk gambar tertutup, rute terbuka harus lebih mirip sebanyak ini supaya dipakai. */
+const OPEN_MARGIN = 0.1
+/** Titik yang dikirim ke server berjarak 100 m, atau 250 m untuk gambar besar. Lingkarannya harus menutupi jalan di antaranya. */
 const AVOID_RADIUS_M = 55
 const AVOID_COST_M = 400
-/** Selisih yang masih wajar untuk menyambung ujung gambar tertutup. */
-const CLOSING_M = 1500
-/** Selama gambarnya diputar, potongan jalan tempat berangkatnya tidak perlu berganti. Dalam satuan bidang. */
+/** Selama gambarnya diputar, potongan jalan tempat berangkatnya tidak perlu berganti. Dalam satuan petak. */
 const SAME_START = 60
+/**
+ * Kemiripan rute sebelumnya dengan gambar yang sudah digeser boleh turun sebanyak ini. Kalau lebih,
+ * mengikutinya malah lebih lama daripada mencari dari awal, sampai 20 kali di gambar puluhan kilometer.
+ */
+const DRIFT = 0.1
+/** Cukup untuk semua yang dicoba dalam satu pencarian posisi. */
+const MAX_KNOWN = 80
+/**
+ * Jarak antartitik gambar yang ditelusuri, dibanding toleransinya. Gambar besar memuat jauh lebih banyak
+ * jalan, dan dengan titik yang lebih jarang bentuknya tetap sama miripnya.
+ */
+const SPACING = { fine: 1.2, coarse: 1.8 }
 
 /** Arah gambarnya dibaca sampai titik ke sekian, supaya getaran di awal goresan tidak berpengaruh. */
 const HEADING = 2
 
 const arcsOf = (steps: Step[] | null) => steps && steps.map(step => step.arc)
 
+/** Simpangan yang wajar untuk gambar sebesar ini. */
+function toleranceOf(strokes: Point[][], zoom: number) {
+  const { left, top, right, bottom } = boxOf(strokes)
+  const meter = tileScale(zoom) / metersPerUnit(strokes[0]![0]!.y)
+  return Math.min(Math.max(Math.max(right - left, bottom - top) * TOLERANCE_SHARE, TOLERANCE_M.min * meter), TOLERANCE_M.max * meter)
+}
+
+const reachOf = ({ m, tolerances }: Reach, strokes: Point[][], tolerance: number) =>
+  Math.max(m / metersPerUnit(strokes[0]![0]!.y), tolerances * tolerance)
+
+/** Sejauh ini jalan di kiri dan kanan garisnya perlu dimuat, supaya jurang dan hutan bisa diputari. */
+export const marginOf = (strokes: Point[][], zoom: number) => reachOf(MARGIN, strokes, toleranceOf(strokes, zoom))
+
 /** Menempelkan gambar ke jalan untuk satu mode. Jalannya ditambahkan petak demi petak. */
 export class Snapper {
   readonly graph: RoadGraph
   private readonly matcher: Matcher
-  private previous: number[] | null = null
+  /** Dari yang terbaru. Setelah mencari posisi, rute yang di layar bukan yang terakhir dicoba. */
+  private known: Known[] = []
 
-  constructor(mode: Mode) {
-    this.graph = new RoadGraph(mode)
+  constructor(mode: Mode, zoom = TILE_ZOOM) {
+    this.graph = new RoadGraph(mode, zoom)
     this.matcher = new Matcher(this.graph)
   }
 
@@ -66,76 +117,108 @@ export class Snapper {
   /** Membuat jalan di sekitar titik-titik ini jauh lebih mahal, tapi tidak menutupnya. */
   avoid(points: Point[]) {
     const { headX, headY, cost, arcCount } = this.graph
-    const unit = metersPerUnit(points[0]!.y)
-    const reach = (AVOID_RADIUS_M / unit) ** 2
+    const meter = this.meterAt(points[0]!)
+    const reach = (AVOID_RADIUS_M * meter) ** 2
     for (let arc = 0; arc < arcCount; arc++) {
-      if (points.some(({ x, y }) => (headX[arc]! - x) ** 2 + (headY[arc]! - y) ** 2 < reach)) cost[arc]! += AVOID_COST_M / unit
+      if (points.some(({ x, y }) => (headX[arc]! - x) ** 2 + (headY[arc]! - y) ** 2 < reach)) cost[arc]! += AVOID_COST_M * meter
     }
   }
 
+  /** Satu meter dari angka-angka di atas, dalam satuan bidang. */
+  private meterAt({ y }: Point) {
+    return this.graph.scale / metersPerUnit(y)
+  }
+
   /**
-   * `isMoving` untuk gambar yang sedang digeser: rute sebelumnya dipakai sebagai patokan, jadi jauh
-   * lebih cepat, tapi rute yang sama sekali lain tidak ikut dicari. Gambar yang terpasang di tempat
-   * mulai selalu berangkat dari jalan di sekitar titik pertamanya.
+   * `isMoving` untuk gambar yang sedang digeser: rute sebelumnya dipakai sebagai patokan selama masih
+   * dekat, jadi jauh lebih cepat, tapi rute yang sama sekali lain tidak ikut dicari. Gambar yang
+   * terpasang di tempat mulai selalu berangkat dari jalan di sekitar titik pertamanya.
    */
   snap({ strokes, isLoop, start }: Pick<Drawing, 'strokes' | 'isLoop' | 'start'>, isMoving = false): Snap | null {
     const all = strokes.flat()
     if (all.length < 2 || this.graph.arcCount === 0) return null
-    const { tolerance, unit } = scaleOf(all)
-    const tuning = (slackM: number): Tuning => ({
+    const tolerance = toleranceOf(strokes, this.graph.zoom)
+    const tuning = (width: Reach): Tuning => ({
       tolerance,
       turn: tolerance * 0.75,
       uTurn: tolerance * (this.graph.mode === 'jalan' || this.graph.mode === 'sepeda' ? 2.5 : 8),
-      slack: slackM / unit,
+      slack: reachOf(width, strokes, tolerance),
     })
-    const guide = makeGuide(strokes, tolerance * 1.2)
+    const guide = makeGuide(strokes, tolerance * (this.graph.scale > 1 ? SPACING.coarse : SPACING.fine))
     if (guide.weights.length < 2) return null
 
     let best = null as { arcs: number[], snap: Snap } | null
-    const consider = (arcs: number[] | null) => {
+    const consider = (arcs: number[] | null, margin = 0) => {
       if (!arcs || arcs.length < 2) return
       const line = this.lineOf(arcs)
-      const snap = { line, lengthM: this.lengthOf(arcs) * unit, similarity: similarity(line, strokes) }
-      if (!best || snap.similarity > best.snap.similarity) best = { arcs, snap }
+      const snap = { line, lengthM: this.lengthOf(arcs) * metersPerUnit(all[0]!.y), similarity: similarity(line, strokes) }
+      if (!best || snap.similarity > best.snap.similarity + margin) best = { arcs, snap }
     }
-    const isGood = () => best !== null && best.snap.similarity >= (isMoving ? RECOGNIZABLE : GOOD) && !this.isLost(best.arcs, guide, tolerance)
+    const isAtLeast = (least: number) => best !== null && best.snap.similarity >= least
+    const isDone = (least: number) => isAtLeast(least) && !this.isLost(best!.arcs, guide, tolerance, !!start)
 
-    const routes = start ? this.fromStart(guide, tuning, isLoop, isMoving) : this.fromAnywhere(guide, tuning, isLoop, isMoving, CLOSING_M / unit)
+    const box = boxOf(strokes)
+    const previous = isMoving ? this.routeNear(box, strokes) : null
+    const routes = start
+      ? this.fromStart(guide, tuning, isLoop, previous, () => isAtLeast(RECOGNIZABLE))
+      : this.fromAnywhere(guide, tuning, isLoop, previous, reachOf(CLOSING, strokes, tolerance))
     for (const arcs of routes) {
       consider(arcs)
-      if (isGood()) break
+      if (isDone(isMoving ? RECOGNIZABLE : GOOD)) break
     }
-    // Tidak ada jalan pulang, misalnya karena searah. Rute terbuka masih lebih berguna daripada tidak ada.
-    if (!best && isLoop) {
-      const widest = tuning(WIDE_M.at(-1)!)
-      if (!start) consider(this.search(guide, widest, false))
-      else for (const arc of this.startsOf(guide)) if (!best) consider(arcsOf(this.matcher.open(guide, widest, null, arc)))
+    if (!isMoving && !isDone(RECOGNIZABLE) && reachOf(LAST_RESORT, strokes, tolerance) > reachOf(WIDE[2], strokes, tolerance)) {
+      const [from] = start ? this.startsOf(guide) : []
+      consider(from === undefined ? this.search(guide, tuning(LAST_RESORT), isLoop) : this.leave(from, guide, tuning(LAST_RESORT), isLoop))
     }
-    this.previous = best?.arcs ?? null
-    return best?.snap ?? null
+    // Jalan pulangnya tidak ada atau memutar terlalu jauh, misalnya karena searah. Rute terbuka masih
+    // lebih berguna daripada rute tertutup yang tidak berbentuk.
+    if (isLoop && !isAtLeast(RECOGNIZABLE)) {
+      const from = start ? this.startsOf(guide)[0] : undefined
+      consider(arcsOf(this.matcher.open(guide, tuning(WIDE[2]), null, from)), OPEN_MARGIN)
+    }
+    if (!best) return null
+    const found = { arcs: best.arcs, similarity: best.snap.similarity, box }
+    this.known = isMoving ? [found] : [found, ...this.known].slice(0, MAX_KNOWN)
+    return best.snap
+  }
+
+  /** Rute untuk gambar yang letaknya paling dekat dengan yang sekarang, kalau masih cukup dekat untuk diikuti. */
+  private routeNear({ left, top, right, bottom }: Box, strokes: Point[][]) {
+    const gap = ({ box }: Known) => Math.hypot(box.left - left, box.top - top, box.right - right, box.bottom - bottom)
+    const [nearest] = this.known.toSorted((a, b) => gap(a) - gap(b))
+    return nearest && similarity(this.lineOf(nearest.arcs), strokes) >= nearest.similarity - DRIFT ? nearest.arcs : null
   }
 
   /** Rute yang boleh berangkat dari mana saja, dari cara mencari yang paling cepat. */
-  private* fromAnywhere(guide: Guide, tuning: (slackM: number) => Tuning, isLoop: boolean, isMoving: boolean, closing: number) {
-    if (isMoving && this.previous) yield this.follow(guide, tuning(NARROW_M), isLoop, this.previous, closing)
-    for (const slack of WIDE_M) yield this.search(guide, tuning(slack), isLoop)
+  private* fromAnywhere(guide: Guide, tuning: (width: Reach) => Tuning, isLoop: boolean, previous: number[] | null, closing: number) {
+    if (previous) yield this.follow(guide, tuning(NARROW), isLoop, previous, closing)
+    for (const width of WIDE) yield this.search(guide, tuning(width), isLoop)
   }
 
   /**
    * Rute yang harus berangkat dari jalan di sekitar titik pertama gambarnya. Jalan terdekat bisa saja
-   * jalan tol atau searah menjauh, jadi jalan di sebelahnya ikut dicoba sebelum mencari lebih lebar.
+   * buntu atau di seberang sungai, jadi jalan di sebelahnya ikut dicoba selama bentuknya belum jadi.
    */
-  private* fromStart(guide: Guide, tuning: (slackM: number) => Tuning, isLoop: boolean, isMoving: boolean) {
+  private* fromStart(guide: Guide, tuning: (width: Reach) => Tuning, isLoop: boolean, previous: number[] | null, isShaped: () => boolean) {
     const starts = this.startsOf(guide)
-    const route = (arc: number, slackM: number, limits: Float64Array | null = null) =>
-      arcsOf(isLoop ? this.matcher.loop(guide, tuning(slackM), arc, limits) : this.matcher.open(guide, tuning(slackM), limits, arc))
-    const { previous } = this
-    if (isMoving && previous && starts.some(arc => this.gap(arc, previous[0]!) < SAME_START)) {
-      yield route(previous[0]!, NARROW_M, this.around(guide, tuning(NARROW_M), previous))
+    const route = (arc: number, width: Reach, limits?: Float64Array) => this.leave(arc, guide, tuning(width), isLoop, limits)
+    if (previous && starts.some(arc => this.gap(arc, previous[0]!) < SAME_START * this.graph.scale)) {
+      yield route(previous[0]!, NARROW, this.around(guide, tuning(NARROW), previous))
     }
-    const [narrow, ...wider] = WIDE_M
-    for (const arc of starts) yield route(arc, narrow!)
-    for (const slack of wider) if (starts.length > 0) yield route(starts[0]!, slack)
+    const [narrow, wide, widest] = WIDE
+    for (const width of [narrow, wide]) {
+      for (const arc of starts) {
+        yield route(arc, width)
+        if (isShaped()) break
+      }
+    }
+    // Pencarian terlebar paling lama, jadi hanya dari jalan terdekat.
+    if (starts.length > 0) yield route(starts[0]!, widest)
+  }
+
+  /** Rute yang berangkat dari potongan jalan ini. */
+  private leave(arc: number, guide: Guide, tuning: Tuning, isLoop: boolean, limits: Float64Array | null = null) {
+    return arcsOf(isLoop ? this.matcher.loop(guide, tuning, arc, limits) : this.matcher.open(guide, tuning, limits, arc))
   }
 
   private startsOf({ points }: Guide) {
@@ -201,14 +284,17 @@ export class Snapper {
     return [body[start]!, ...body.slice(start + 1), ...body.slice(0, start + 1)]
   }
 
-  /** Rutenya berhenti di tengah jalan, jadi gambarnya tidak diikuti sampai selesai. */
-  private isLost(arcs: number[], { points }: Guide, tolerance: number) {
+  /**
+   * Rutenya berhenti di tengah jalan, jadi gambarnya tidak diikuti sampai selesai. Dari tempat mulai
+   * yang dipilih, jalan terdekatnya memang bisa jauh. Itu bukan berarti rutenya berhenti.
+   */
+  private isLost(arcs: number[], { points }: Guide, tolerance: number, isPinned: boolean) {
     const { headX, headY } = this.graph
-    const last = arcs.at(-1)!
-    const first = arcs[0]!
+    const gap = (arc: number, x: number, y: number) => Math.hypot(headX[arc]! - x, headY[arc]! - y)
+    const before = gap(arcs[0]!, points[0]!, points[1]!)
+    const after = gap(arcs.at(-1)!, points.at(-2)!, points.at(-1)!)
     const limit = tolerance * 8
-    return Math.hypot(headX[last]! - points.at(-2)!, headY[last]! - points.at(-1)!) > limit
-      || Math.hypot(headX[first]! - points[0]!, headY[first]! - points[1]!) > limit
+    return isPinned ? after > before + limit : Math.max(before, after) > limit
   }
 
   private lengthOf(arcs: number[]) {
@@ -222,13 +308,4 @@ export class Snapper {
     for (const arc of arcs.slice(1)) this.graph.shapeOf(arc, line, true)
     return Float64Array.from(line)
   }
-}
-
-function scaleOf(points: Point[]) {
-  const xs = points.map(point => point.x)
-  const ys = points.map(point => point.y)
-  const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
-  const unit = metersPerUnit(points[0]!.y)
-  const toleranceM = Math.min(Math.max(size * unit * TOLERANCE_SHARE, TOLERANCE_M.min), TOLERANCE_M.max)
-  return { unit, tolerance: toleranceM / unit }
 }

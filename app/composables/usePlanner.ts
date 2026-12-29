@@ -14,7 +14,7 @@ export function usePlanner() {
     route: request => fetchRoute(request, valhalla),
     draw: (mode, drawing) => routeDrawing(mode, drawing, {
       snap: snapInWorker,
-      trace: (itsMode, points) => fetchTrace(itsMode, points, valhalla),
+      trace: (itsMode, points, isRough) => fetchTrace(itsMode, points, isRough, valhalla),
       route: request => fetchRoute(request, valhalla),
     }),
     roads: route => fetchRoads(route, valhalla),

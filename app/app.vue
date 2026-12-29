@@ -10,7 +10,7 @@ if (useRequestURL().pathname !== '/') throw createError({ status: 404, statusTex
 useSiteMeta()
 
 const planner = usePlanner()
-const board = useBoard(planner.mode)
+const board = useBoard(planner)
 const color = computed(() => planner.mode.value ? MODE_COLOR[planner.mode.value] : NO_MODE_COLOR)
 
 useHead({ meta: [{ name: 'theme-color', content: color }] })

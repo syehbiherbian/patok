@@ -16,7 +16,7 @@ const json = (route: Route, body: unknown, status = 200) =>
 /**
  * Mengganti semua server luar, supaya tes tidak membebani server publik dan hasilnya selalu sama.
  * Valhalla tiruannya menghubungkan titik dengan garis lurus dan mencatat tiap permintaan. Petanya
- * kosong, kecuali kalau `streets` diisi: di zoom 14 seluruh dunia jadi kota kotak-kotak.
+ * kosong, kecuali kalau `streets` diisi: mulai zoom 10 seluruh dunia jadi kota kotak-kotak.
  */
 export async function fakeServers(page: Page, options: {
   answer?: (call: RoutingCall) => { status: number, body: unknown }
@@ -46,7 +46,8 @@ export async function fakeServers(page: Page, options: {
       return json(route, { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: MAP_ATTRIBUTION })
     }
     if (options.streets?.() === false) return route.fulfill({ status: 503, headers: CORS })
-    const body = city && url.includes('/14/') ? city : ''
+    const zoom = Number(new URL(url).pathname.split('/')[1])
+    const body = city && zoom >= 10 ? city : ''
     return route.fulfill({ status: 200, contentType: 'application/x-protobuf', headers: CORS, body })
   })
   await page.route('https://photon.komoot.io/**', (route) => {

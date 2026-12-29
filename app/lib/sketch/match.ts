@@ -19,7 +19,7 @@ export interface Step {
   at: number
 }
 
-/** Jalan yang totalnya lebih pendek dari ini biasanya jalan dalam kompleks yang tidak tersambung ke mana-mana. */
+/** Jalan yang totalnya lebih pendek dari ini biasanya jalan dalam kompleks yang tidak tersambung ke mana-mana. Dalam satuan petak. */
 const MIN_REACH = 2500
 /** Simpangan di atas tiga kali toleransi dihitung lurus, bukan kuadrat, supaya daerah yang jarang jalannya masih bisa dilewati. */
 const FAR = 9
@@ -28,9 +28,13 @@ const TURN_STEPS = 64
 /** Rutenya boleh mulai atau berakhir di mana saja. */
 const ANY = -1
 
-// Memilih tempat berangkat. Jaraknya dalam satuan bidang, sekitar 0,6 meter.
-const STARTS = 3
-/** Pilihan berikutnya paling jauh sekian lebih jauh dari yang terdekat. */
+// Memilih tempat berangkat. Jaraknya dalam satuan petak, sekitar 0,6 meter di zoom 14.
+/** Dari petak yang lebih kasar cukup satu. Selisihnya tidak terlihat di gambar puluhan kilometer. */
+const STARTS = { fine: 3, coarse: 1 }
+/**
+ * Pilihan berikutnya paling jauh sekian lebih jauh dari yang terdekat. Jalan yang tidak bisa dipakai
+ * untuk pergi lalu pulang juga dianggap sejauh ini lebih jauh.
+ */
 const FARTHER = 250
 /** Jalan yang berlawanan arah dengan gambarnya dianggap sejauh ini lebih jauh. */
 const WRONG_WAY = 70
@@ -96,22 +100,23 @@ export class Matcher {
   startsNear({ x, y }: Point, ahead: Point = { x, y }): number[] {
     this.prepare()
     const { graph } = this
-    const { headX, headY, outX, outY, arcCount } = graph
+    const { headX, headY, outX, outY, arcCount, scale } = graph
     const [aheadX, aheadY] = [ahead.x - x, ahead.y - y]
     const length = Math.hypot(aheadX, aheadY) || 1
     const scores = new Float64Array(arcCount)
     for (let arc = 0; arc < arcCount; arc++) {
       const facing = (outX[arc]! * aheadX + outY[arc]! * aheadY) / length
       scores[arc] = this.isUsable[arc]
-        ? Math.hypot(headX[arc]! - x, headY[arc]! - y) + (1 - facing) / 2 * WRONG_WAY + (graph.isMotorway(arc) ? MOTORWAY : 0)
+        ? Math.hypot(headX[arc]! - x, headY[arc]! - y) / scale + (1 - facing) / 2 * WRONG_WAY + (graph.isMotorway(arc) ? MOTORWAY : 0)
         : Infinity
     }
     const isSameStreet = (arc: number, other: number) =>
       Math.abs(outX[arc]! * outX[other]! + outY[arc]! * outY[other]!) > 0.9
-      && Math.abs((headX[arc]! - headX[other]!) * outY[other]! - (headY[arc]! - headY[other]!) * outX[other]!) < STREET_WIDTH
+      && Math.abs((headX[arc]! - headX[other]!) * outY[other]! - (headY[arc]! - headY[other]!) * outX[other]!) < STREET_WIDTH * scale
     const starts: number[] = []
+    const inPocket = new Set<number>()
     let limit = Infinity
-    while (starts.length < STARTS) {
+    while (starts.length < (scale > 1 ? STARTS.coarse : STARTS.fine)) {
       let best = -1
       let low = limit
       for (let arc = 0; arc < arcCount; arc++) {
@@ -120,6 +125,12 @@ export class Matcher {
         low = scores[arc]!
       }
       if (best < 0) break
+      const pocket = inPocket.has(best) ? [] : graph.pocketOf(best)
+      for (const arc of pocket) {
+        if (!inPocket.has(arc)) scores[arc]! += FARTHER
+        inPocket.add(arc)
+      }
+      if (pocket.length > 0) continue
       if (starts.length === 0) limit = low + FARTHER
       starts.push(best)
     }
@@ -141,7 +152,7 @@ export class Matcher {
       this.usableVersion = -1
     }
     if (this.usableVersion !== graph.version) {
-      for (let arc = 0; arc < graph.arcCount; arc++) this.isUsable[arc] = graph.reach(graph.head[arc]!) >= MIN_REACH ? 1 : 0
+      for (let arc = 0; arc < graph.arcCount; arc++) this.isUsable[arc] = graph.reach(graph.head[arc]!) >= MIN_REACH * graph.scale ? 1 : 0
       this.usableVersion = graph.version
     }
   }

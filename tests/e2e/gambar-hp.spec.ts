@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
-import { drag, fakeServers, pinch } from './fakes'
+import { drag, fakeServers, pinch, tipOf } from './fakes'
 
 test.use({
   geolocation: { latitude: -6.2, longitude: 106.83, accuracy: 1000 },
@@ -71,6 +71,45 @@ test('ukuran petanya tetap apa pun pesannya, karena cubitan batal kalau petanya 
   expect(await heights.evaluate(seen => [...seen])).toHaveLength(1)
 })
 
+test('peta yang sedang digeser tidak direbut dari jarinya saat posisi gambarnya ketemu', async ({ page }) => {
+  let release = () => {}
+  const released = new Promise<void>(resolve => (release = resolve))
+  await page.getByLabel('Cari tempat').fill('alun')
+  await page.getByRole('button', { name: 'Cari', exact: true }).click()
+  await page.getByRole('button', { name: /^Alun-Alun Bandung/ }).click()
+  await expect(page.getByRole('heading', { name: 'Mulai dari Alun-Alun Bandung' })).toBeVisible()
+  // Petak yang kasar hanya diminta pencariannya, bukan petanya.
+  await page.route(/openfreemap\.org\/1[0-2]\//, async (route) => {
+    await released
+    await route.fallback()
+  })
+  await page.getByRole('button', { name: 'Bentuk' }).click()
+  const shapes = page.getByRole('dialog', { name: 'Pilih bentuk' })
+  await shapes.getByLabel('Jarak rute').fill('20')
+  await shapes.getByRole('button', { name: 'Hati' }).click()
+  await expect(page.getByText('Mencari rute 20 km')).toBeVisible()
+
+  const map = (await page.locator('[data-sketch]').boundingBox())!
+  // Di antara tombol-tombol di kiri atas dan patok km di kiri bawah.
+  const [x, y] = [map.x + 20, map.y + 155]
+  const browser = await page.context().newCDPSession(page)
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', down = 0) =>
+    browser.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + down, id: 0 }] })
+  const post = async () => (await tipOf(page, 'A')).y
+  const before = await post()
+  await touch('touchStart')
+  for (const down of [10, 20, 30, 40]) await touch('touchMove', down)
+  await expect.poll(async () => Math.round(await post() - before)).toBeGreaterThan(20)
+  const held = await post()
+  release()
+  await expect(page.getByText(/^Mirip \d+%$/)).toBeVisible()
+  await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
+  expect(Math.abs(await post() - held)).toBeLessThan(2)
+  for (const down of [50, 60, 70]) await touch('touchMove', down)
+  await expect.poll(async () => Math.round(await post() - held)).toBe(30)
+  await touch('touchEnd')
+})
+
 test('semua alatnya terlihat di layar kecil, dan kotak pengaturnya tidak tertutup', async ({ page }) => {
   await page.getByRole('button', { name: 'Bentuk' }).click()
   const shapes = page.getByRole('dialog', { name: 'Pilih bentuk' })
@@ -105,7 +144,10 @@ test('ukuran petanya juga tetap selama ada tempat mulai, sepanjang apa pun naman
   await expect(page.getByRole('button', { name: 'Pindah ke patok A' })).toBeInViewport({ ratio: 1 })
   await page.getByRole('button', { name: 'Hapus gambar' }).click()
   await page.getByRole('button', { name: 'Bentuk' }).click()
-  await page.getByRole('dialog', { name: 'Pilih bentuk' }).getByRole('button', { name: 'Hati' }).click()
+  const shapes = page.getByRole('dialog', { name: 'Pilih bentuk' })
+  await shapes.getByLabel('Jarak rute').fill('60')
+  await shapes.getByRole('button', { name: 'Hati' }).click()
+  await expect(page.getByText('Mencari rute 60 km')).toBeVisible()
   await expect(page.getByText(/^Posisi 1\/\d$/)).toBeVisible()
   await expect(page.getByText('Mulai dari Museum Konferensi Asia Afrika')).toBeInViewport({ ratio: 1 })
   expect(await heights.evaluate(seen => [...seen])).toHaveLength(1)
