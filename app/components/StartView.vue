@@ -13,7 +13,10 @@ const EXAMPLE = 'https://www.google.com/maps/dir/Monumen+Nasional/Museum+Fatahil
 <template>
   <main>
     <header class="border-b-2 border-ink bg-(--mode)">
-      <div class="wrap py-1.5"><SiteMark /></div>
+      <div class="wrap flex items-center justify-between gap-3 py-1.5">
+        <SiteMark />
+        <CoffeeLink class="btn-side text-sm no-underline sm:text-base" />
+      </div>
     </header>
 
     <div class="wrap grid gap-x-16 gap-y-10 py-8 lg:grid-cols-[1fr_24rem] lg:py-14">

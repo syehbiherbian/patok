@@ -213,6 +213,7 @@ function download() {
         <p v-if="savedAs" role="status" class="mt-2 text-sm leading-snug break-words">
           Terunduh sebagai {{ savedAs }}. Di Garmin Connect, impor lewat menu Courses.
         </p>
+        <CoffeeLink v-if="savedAs" class="mt-1 -mb-2 min-h-11 font-semibold" />
       </div>
 
       <SiteFooter class="border-t-2 border-ink px-5 py-6 lg:p-6" />
